@@ -2153,10 +2153,10 @@ function App() {
     const addrParts = String(values.residentialAddress || '').split(',').map((p) => p.trim()).filter(Boolean);
     setDraft({
       ...values,
-      addressArea: values.addressArea ?? (addrParts.length >= 4 ? addrParts.slice(0, addrParts.length - 3).join(', ') : (values.residentialAddress || '')),
-      addressCity: values.addressCity ?? (addrParts.length >= 3 ? addrParts[addrParts.length - 3] : ''),
+      addressArea: values.addressArea ?? (addrParts.length >= 4 ? addrParts.slice(0, addrParts.length - 3).join(', ') : values.residentialAddress),
+      addressCity: values.addressCity ?? (addrParts.length >= 3 ? addrParts[addrParts.length - 3] : undefined),
       addressState: values.addressState ?? (addrParts.length >= 2 ? addrParts[addrParts.length - 2] : 'Karnataka'),
-      addressCountry: values.addressCountry ?? (addrParts.length >= 1 && addrParts.length >= 2 ? addrParts[addrParts.length - 1] : 'India'),
+      addressCountry: values.addressCountry ?? (addrParts.length >= 2 ? addrParts[addrParts.length - 1] : 'India'),
       pinCode: values.pinCode ?? inferredPin,
       bankAccountHolder: values.bankAccountHolder ?? bank.accountHolderName ?? '',
       bankName: values.bankName ?? bank.bankName ?? '',
@@ -4044,7 +4044,7 @@ function App() {
     const date = holidayDraft.date.trim();
     const parts = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.split('-').map(Number) : [];
     const parsedDate = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : null;
-    if (!name) return notify('Enter a holiday name.');
+    if (!isValidPersonName(name, 2)) return notify('Holiday name must be at least 2 characters (letters and spaces only, no numbers).');
     if (!HOLIDAY_CATEGORIES.includes(holidayDraft.category)) return notify('Select a valid holiday category.');
     if (!parsedDate || localDateKey(parsedDate) !== date) return notify('Enter a valid holiday date in YYYY-MM-DD format.');
     if (date < liveDate) return notify('Holidays can only be scheduled for today or a future date.');
@@ -4613,7 +4613,13 @@ function App() {
         <SectionTitle
           title={editingHolidayId ? 'Edit holiday' : 'Add holiday'}
         />
-        <Field label="Holiday name *" value={holidayDraft.name} onChangeText={(value) => setHolidayDraft({ ...holidayDraft, name: value })} placeholder="Holiday name" error={holidayDraft.name !== undefined && !String(holidayDraft.name || '').trim() ? 'Holiday name is required.' : ''} />
+        <Field
+          label="Holiday name *"
+          value={holidayDraft.name}
+          onChangeText={(value) => setHolidayDraft({ ...holidayDraft, name: value.replace(/[^A-Za-z\s]/g, '') })}
+          placeholder="Holiday name"
+          error={holidayDraft.name !== undefined && holidayDraft.name !== '' && !isValidPersonName(holidayDraft.name, 2) ? 'Holiday name must be at least 2 characters (letters and spaces only).' : ''}
+        />
         <Text style={styles.fieldLabel}>Holiday category *</Text>
         <View style={styles.choiceRow}>{HOLIDAY_CATEGORIES.map((category) => <Pressable key={category} onPress={() => setHolidayDraft({ ...holidayDraft, category })} style={[styles.choice, holidayDraft.category === category && styles.choiceActive]}><Text style={[styles.choiceText, holidayDraft.category === category && styles.choiceTextActive]}>{category}</Text></Pressable>)}</View>
         <DatePickerField
@@ -4788,7 +4794,20 @@ function App() {
         <Text style={styles.fieldLabel}>Gender *</Text>
         <View style={styles.choiceRow}>{['Male', 'Female', 'Other'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, gender: option })} style={[styles.choice, draft.gender === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.gender === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
         <Field label="Contact number *" leadingText="+91" value={draft.phone || ''} onChangeText={(value) => setDraft({ ...draft, phone: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={phoneError} />
-        <Field label={`${emailLabel} *`} value={draft.email || ''} onChangeText={(value) => setDraft({ ...draft, email: value.replace(/\s+/g, '') })} keyboardType="email-address" placeholder="name@gmail.com" editable={emailEditable} error={emailError} />
+        <Field
+          label={`${emailLabel} *`}
+          value={draft.email || ''}
+          onChangeText={(value) => {
+            const noSpaces = value.replace(/\s+/g, '');
+            const gmailIdx = noSpaces.toLowerCase().indexOf('@gmail.com');
+            const finalEmail = gmailIdx >= 0 ? noSpaces.slice(0, gmailIdx + 10) : noSpaces;
+            setDraft({ ...draft, email: finalEmail });
+          }}
+          keyboardType="email-address"
+          placeholder="name@gmail.com"
+          editable={emailEditable}
+          error={emailError}
+        />
         {!emailEditable && <Text style={styles.caption}>Only the Super Admin can change an employee email address.</Text>}
         {extraFields}
         <Field label="Area / Street *" value={draft.addressArea || ''} onChangeText={(value) => setDraft({ ...draft, addressArea: value.replace(/[^A-Za-z0-9\s#-]/g, '') })} placeholder="House/Flat #, Street, Area" error={areaError} />
@@ -4891,14 +4910,14 @@ function App() {
             ? <InAppDialog dialog={feedback} busy={feedbackBusy} onDismiss={dismissFeedback} onAction={handleFeedbackAction} />
             : <>
               <View style={styles.modalBackdrop}><View style={styles.modalCard}>
+                <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'departments' ? 'Create departments' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
+                  if (modal === 'employeeImportPreview') {
+                    setEmployeeImportPreview(null);
+                    employeeImportCommittedRef.current = false;
+                  }
+                  setModal(null);
+                }}><Text style={styles.closeText}>✕</Text></Pressable></View>
                 <ScrollView ref={modalScrollRef} keyboardShouldPersistTaps="handled">
-                  <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'departments' ? 'Create departments' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
-                    if (modal === 'employeeImportPreview') {
-                      setEmployeeImportPreview(null);
-                      employeeImportCommittedRef.current = false;
-                    }
-                    setModal(null);
-                  }}><Text style={styles.closeText}>✕</Text></Pressable></View>
                   {modal === 'adminPersonalDetail' && <>
                     <View style={styles.detailBlock}>
                       <Text style={styles.detailLabel}>PERSONAL INFORMATION</Text>
@@ -4963,16 +4982,23 @@ function App() {
                   {modal === 'departments' && <>
                     <Text style={styles.bodyText}>Manage the master list of departments available when adding employees.</Text>
                     <Field
-                      label="New department name"
+                      label="New department name *"
                       value={draft.newDepartment || ''}
-                      onChangeText={(value) => setDraft({ ...draft, newDepartment: value })}
+                      onChangeText={(value) => setDraft({ ...draft, newDepartment: value.replace(/[^A-Za-z\s]/g, '') })}
                       placeholder="e.g. Human Resources"
+                      error={(() => {
+                        const val = collapseSpaces(draft.newDepartment || '');
+                        if (draft.newDepartment === undefined || draft.newDepartment === '') return '';
+                        if (!isValidPersonName(val, 2)) return 'Department name must be at least 2 characters (letters and spaces only; max 3 consecutive identical letters).';
+                        if (departments.some((d) => d.toLowerCase() === val.toLowerCase())) return 'Department already exists.';
+                        return '';
+                      })()}
                     />
                     <Button
                       title="Add Department"
                       onPress={() => {
-                        const name = String(draft.newDepartment || '').trim();
-                        if (!name) return notify('Enter a department name.');
+                        const name = collapseSpaces(draft.newDepartment || '');
+                        if (!isValidPersonName(name, 2)) return notify('Department name must be at least 2 characters (letters and spaces only).');
                         if (departments.some((d) => d.toLowerCase() === name.toLowerCase())) return notify('Department already exists.');
                         setDepartments((current) => [...current, name]);
                         setDraft({ ...draft, newDepartment: '' });
