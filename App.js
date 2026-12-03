@@ -2842,11 +2842,16 @@ function App() {
       const employeeCode = formatEmployeeCode(seq);
       const employee = {
         id: id(), employeeCode, ...info, accountStatus: 'active',
-        title: jobTitle, department, adminId: null,
+        title: jobTitle, department, adminId: activeAdmins[0]?.id || null,
         shift, attendance: 'Not recorded', punchIn: '—', punchOut: '—',
         breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—', leaves: [], base: 15000, overtime: 0, ...deductions, paid: false, loanRequests: [],
       };
       setEmployees((current) => [...current, employee]);
+      setAdmins((current) => current.map((admin) => (
+        accountStatus(admin) === 'active'
+          ? { ...admin, employeeIds: [...new Set([...(Array.isArray(admin.employeeIds) ? admin.employeeIds : []), employee.id])] }
+          : admin
+      )));
       setNextEmployeeSeq(seq + 1);
       log(`Added employee ${employee.name} (${employeeCode}).`);
       setModal(null);
