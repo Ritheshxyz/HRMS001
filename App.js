@@ -37,6 +37,7 @@ const COLORS = {
 
 const MONTH = 'November 2026';
 const WORKSPACE_STORAGE_KEY = 'hrms-organisation-workspace-v1';
+const ACCOUNT_RESET_MARKER_KEY = 'hrms-organisation-account-reset-v1';
 const HOLIDAY_CATEGORIES = ['Government', 'Public', 'Company', 'Festival'];
 const ADMIN_MODULE_PERMISSIONS = [
   { key: 'payroll', label: 'Payroll (includes Loans)', description: 'Assigned payroll details, payslips, reports, loan balances, and changes for Super Admin approval.' },
@@ -183,21 +184,74 @@ const assignMissingAdminCodes = (adminList = [], minNextSeq = 1) => {
 
 const initialEmployees = [];
 
-const initialAdmins = [
-  { id: 'a1', name: 'Kushal', email: 'nithya@northstar.com', password: 'nithya123!', phone: '+1 555 0201', dob: '1990-03-14', gender: 'Male', residentialAddress: '101 Sadashivanagar, Bengaluru, Karnataka 560080', emergencyContact: 'Nithya Reddy · +91 98450 99001', aadhaarNumber: '1901 6789 0123', panNumber: 'IJKLM9012P', bankDetails: { accountHolderName: 'Kushal', bankName: 'HDFC Bank', accountNumber: '50100456789013', ifscCode: 'HDFC0000009', branchName: 'Sadashivanagar, Bengaluru', accountType: 'Savings' }, title: 'People Operations Admin', salary: 20000, esi: 80, pf: 400, paid: true, leaves: [{ type: 'Annual', days: 1 }, { type: 'Emergency', days: 1 }, { type: 'Casual', days: 1 }], employeeIds: [], accessModule: 'attendance', shift: '09:00 – 17:00', attendance: 'Present', punchIn: '08:58', punchOut: '17:06', breakIn: '12:30', breakOut: '13:00', lunchOut: '13:10', lunchIn: '13:40' },
-  { id: 'a2', name: 'Shivu', email: 'kushal@northstar.com', password: 'kushal123!', phone: '+1 555 0202', dob: '1989-07-25', gender: 'Male', residentialAddress: '64 JP Nagar 5th Phase, Bengaluru, Karnataka 560078', emergencyContact: 'Deepa Murthy · +91 98450 00112', aadhaarNumber: '2012 7890 1234', panNumber: 'JKLMN0123Q', bankDetails: { accountHolderName: 'Shivu', bankName: 'State Bank of India', accountNumber: '3098765432109', ifscCode: 'SBIN0004321', branchName: 'JP Nagar, Bengaluru', accountType: 'Current' }, title: 'Operations Admin', salary: 20000, esi: 80, pf: 400, paid: false, leaves: [{ type: 'Sick', days: 1 }], employeeIds: [], accessModule: 'attendance', shift: '09:00 – 17:00', attendance: 'Late', punchIn: '09:12', punchOut: '17:02', breakIn: '12:30', breakOut: '13:00', lunchOut: '13:10', lunchIn: '13:40' },
-];
+const initialAdmins = [];
+
 
 const loadWorkspaceData = () => {
-  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return null;
+  }
+
   const saved = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-  if (!saved) return null;
+
+  // No saved workspace means there are no old accounts to migrate.
+  if (!saved) {
+    window.localStorage.setItem(ACCOUNT_RESET_MARKER_KEY, 'done');
+    return null;
+  }
+
   const workspace = JSON.parse(saved);
-  if (!workspace || !Array.isArray(workspace.admins) || !Array.isArray(workspace.employees) || !Array.isArray(workspace.audit) || (workspace.publicEvents !== undefined && !Array.isArray(workspace.publicEvents)) || (workspace.holidays !== undefined && !Array.isArray(workspace.holidays))) {
+
+  if (
+    !workspace ||
+    !Array.isArray(workspace.admins) ||
+    !Array.isArray(workspace.employees) ||
+    !Array.isArray(workspace.audit) ||
+    (workspace.publicEvents !== undefined &&
+      !Array.isArray(workspace.publicEvents)) ||
+    (workspace.holidays !== undefined &&
+      !Array.isArray(workspace.holidays))
+  ) {
     throw new Error('Saved HRMS workspace data is invalid.');
   }
+
+  // Run this cleanup only once in each browser.
+  const resetAlreadyDone =
+    window.localStorage.getItem(ACCOUNT_RESET_MARKER_KEY) === 'done';
+
+  if (!resetAlreadyDone) {
+    const freshWorkspace = {
+      ...workspace,
+      admins: [],
+      employees: [],
+      audit: [
+        {
+          id: 'account-reset-2026-12-03',
+          message: 'Previous employee and admin accounts cleared. Fresh setup required.',
+          actor: 'System',
+          time: 'Today',
+        },
+      ],
+      nextEmployeeSeq: 1,
+      nextAdminSeq: 1,
+    };
+
+    window.localStorage.setItem(
+      WORKSPACE_STORAGE_KEY,
+      JSON.stringify(freshWorkspace)
+    );
+
+    window.localStorage.setItem(
+      ACCOUNT_RESET_MARKER_KEY,
+      'done'
+    );
+
+    return freshWorkspace;
+  }
+
   return workspace;
 };
+
 
 const money = (value) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Math.round(Number(value) || 0));
 const extraLeaveDays = (leaves = []) => leaves.reduce((sum, leave) => sum + (
@@ -1632,7 +1686,7 @@ function App() {
   const [biometricEndpoint, setBiometricEndpoint] = useState(savedWorkspace?.biometricEndpoint || '');
   const [biometricToken, setBiometricToken] = useState(savedWorkspace?.biometricToken || '');
   const rolledAttendanceDate = useRef(null);
-  const [audit, setAudit] = useState(savedWorkspace ? savedWorkspace.audit : [{ id: id(), message: 'Workspace created with 2 admin teams and 0 employees.', actor: 'System', time: 'Today' }]);
+  const [audit, setAudit] = useState(savedWorkspace ? savedWorkspace.audit : [{ id: id(), message: 'Workspace created with 0 admin teams and 0 employees.', actor: 'System', time: 'Today' }]);
   const [user, setUser] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
