@@ -384,23 +384,58 @@ const replaceAttendanceRecord = (history, record) => [
   ...(Array.isArray(history) ? history : []).filter((item) => item.date !== record.date),
   record,
 ];
-const isValidPersonName = (value, minLength = 2) => {
-  const trimmed = String(value || '').trim();
-  return trimmed.length >= minLength && /^[A-Za-z]+(?:\s+[A-Za-z]+)*$/.test(trimmed);
+const collapseSpaces = (value) => String(value || '').trim().replace(/\s+/g, ' ');
+const hasRepeatedConsecutiveLetters = (value) => /([A-Za-z])\1{3,}/i.test(String(value || ''));
+const isValidPersonName = (value, minLength = 3) => {
+  const trimmed = collapseSpaces(value);
+  return trimmed.length >= minLength && /^[A-Za-z]+(?:\s+[A-Za-z]+)*$/.test(trimmed) && !hasRepeatedConsecutiveLetters(trimmed);
 };
 const isValidIndianPhone = (value) => /^[6-9]\d{9}$/.test(String(value || '').trim());
 const normalizeAadhaar = (value) => String(value || '').replace(/\s+/g, '');
 const isValidAadhaar = (value) => {
   const digits = normalizeAadhaar(value);
-  return /^\d{12}$/.test(digits) && !/^(\d)\1{11}$/.test(digits);
+  return /^[2-9]\d{11}$/.test(digits) && !/^(\d)\1{11}$/.test(digits);
 };
 const isValidPan = (value) => /^[A-Z]{5}\d{4}[A-Z]$/.test(String(value || '').trim().toUpperCase());
-const isValidPinCode = (value) => /^\d{6}$/.test(String(value || '').trim());
-const isValidResidentialAddress = (value) => /^(?=.*[A-Za-z0-9])[A-Za-z0-9\s,./#&()'-]{5,}$/.test(String(value || '').trim());
-const isValidBankAccountNumber = (value) => /^\d{9,18}$/.test(String(value || '').trim());
-const isValidIfscCode = (value) => /^[A-Z]{4}0[A-Z0-9]{6}$/.test(String(value || '').trim().toUpperCase());
-const isValidBankName = (value) => /^[A-Za-z][A-Za-z\s.&'-]*$/.test(String(value || '').trim());
-const isValidBranchName = (value) => /^(?=.*[A-Za-z0-9])[A-Za-z0-9\s,.'&-]+$/.test(String(value || '').trim());
+const isValidPinCode = (value) => /^[1-9]\d{5}$/.test(String(value || '').trim());
+const isValidAddressArea = (value) => {
+  const trimmed = collapseSpaces(value);
+  return trimmed.length >= 5 && /^[A-Za-z0-9\s#-]+$/.test(trimmed) && (trimmed.match(/[A-Za-z]/g) || []).length >= 3;
+};
+const isValidAddressPlace = (value) => {
+  const trimmed = collapseSpaces(value);
+  return trimmed.length >= 2 && /^[A-Za-z\s]+$/.test(trimmed) && !hasRepeatedConsecutiveLetters(trimmed);
+};
+const isValidResidentialAddress = (value) => {
+  const trimmed = collapseSpaces(value);
+  return trimmed.length >= 5 && /^[A-Za-z0-9\s,#-]+$/.test(trimmed) && (trimmed.match(/[A-Za-z]/g) || []).length >= 3;
+};
+const isValidBankAccountNumber = (value) => {
+  const trimmed = String(value || '').trim();
+  return /^\d{9,18}$/.test(trimmed) && !/^(\d)\1+$/.test(trimmed);
+};
+const isValidIfscCode = (value) => /^[A-Z]{4}\d{7}$/.test(String(value || '').trim().toUpperCase());
+const isValidBankName = (value) => {
+  const trimmed = collapseSpaces(value);
+  return trimmed.length >= 2 && /^[A-Za-z\s]+$/.test(trimmed) && !hasRepeatedConsecutiveLetters(trimmed);
+};
+const isValidBranchName = (value) => {
+  const trimmed = collapseSpaces(value);
+  return trimmed.length >= 2 && /^[A-Za-z\s]+$/.test(trimmed) && !hasRepeatedConsecutiveLetters(trimmed);
+};
+const isValidStrongPassword = (value) => {
+  const pwd = String(value || '');
+  return pwd.length >= 8 && /[A-Z]/.test(pwd) && /\d/.test(pwd) && /[^A-Za-z0-9]/.test(pwd);
+};
+const dobBounds = (refDate) => {
+  const base = isValidLocalDateKey(refDate) ? refDate : localDateKey();
+  const [y, m, d] = base.split('-').map(Number);
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    maxDobDate: `${y - 18}-${pad(m)}-${pad(d)}`,
+    minDobDate: `${y - 75}-${pad(m)}-${pad(d)}`,
+  };
+};
 
 const paymentValidationError = (method, details = {}) => {
   if (!['NEFT', 'UPI', 'Cash'].includes(method)) return 'Select a salary payment method.';
@@ -2115,8 +2150,13 @@ function App() {
     }
     const bank = values.bankDetails || {};
     const inferredPin = String(values.residentialAddress || '').match(/\b(\d{6})\b/)?.[1] || '';
+    const addrParts = String(values.residentialAddress || '').split(',').map((p) => p.trim()).filter(Boolean);
     setDraft({
       ...values,
+      addressArea: values.addressArea ?? (addrParts.length >= 4 ? addrParts.slice(0, addrParts.length - 3).join(', ') : (values.residentialAddress || '')),
+      addressCity: values.addressCity ?? (addrParts.length >= 3 ? addrParts[addrParts.length - 3] : ''),
+      addressState: values.addressState ?? (addrParts.length >= 2 ? addrParts[addrParts.length - 2] : 'Karnataka'),
+      addressCountry: values.addressCountry ?? (addrParts.length >= 1 && addrParts.length >= 2 ? addrParts[addrParts.length - 1] : 'India'),
       pinCode: values.pinCode ?? inferredPin,
       bankAccountHolder: values.bankAccountHolder ?? bank.accountHolderName ?? '',
       bankName: values.bankName ?? bank.bankName ?? '',
@@ -2624,6 +2664,13 @@ function App() {
     );
   };
 
+  const modalScrollRef = useRef(null);
+  const failValidation = (message) => {
+    notify(message);
+    modalScrollRef.current?.scrollTo({ y: 0, animated: true });
+    return null;
+  };
+
   const extractPersonalAndBankInfo = () => {
     const required = [
       ['Name', draft.name],
@@ -2631,7 +2678,10 @@ function App() {
       ['Gender', draft.gender],
       ['Contact number', draft.phone],
       ['Email address', draft.email],
-      ['Residential address', draft.residentialAddress],
+      ['Area / Street', draft.addressArea],
+      ['City', draft.addressCity],
+      ['State', draft.addressState ?? 'Karnataka'],
+      ['Country', draft.addressCountry ?? 'India'],
       ['PIN code', draft.pinCode],
       ['Emergency contact', draft.emergencyContact],
       ['Aadhaar number', draft.aadhaarNumber],
@@ -2645,83 +2695,98 @@ function App() {
     ];
     const missing = required.filter(([, value]) => !String(value || '').trim()).map(([label]) => label);
     if (missing.length) {
-      notify(`Please fill in all required fields: ${missing.join(', ')}.`);
-      return null;
+      return failValidation(`Please fill in all required fields: ${missing.join(', ')}.`);
     }
-    const name = draft.name.trim();
+    const name = collapseSpaces(draft.name);
     const dob = draft.dob.trim();
     const phone = draft.phone.trim();
     const email = draft.email.trim();
-    const residentialAddress = draft.residentialAddress.trim();
+    const addressArea = collapseSpaces(draft.addressArea);
+    const addressCity = collapseSpaces(draft.addressCity);
+    const addressState = collapseSpaces(draft.addressState ?? 'Karnataka');
+    const addressCountry = collapseSpaces(draft.addressCountry ?? 'India');
+    const residentialAddress = `${addressArea}, ${addressCity}, ${addressState}, ${addressCountry}`;
     const pinCode = draft.pinCode.trim();
     const emergencyContact = draft.emergencyContact.trim();
     const aadhaarNumber = normalizeAadhaar(draft.aadhaarNumber);
     const panNumber = draft.panNumber.trim().toUpperCase();
-    const bankAccountHolder = draft.bankAccountHolder.trim();
-    const bankName = draft.bankName.trim();
+    const bankAccountHolder = collapseSpaces(draft.bankAccountHolder);
+    const bankName = collapseSpaces(draft.bankName);
     const bankAccountNumber = draft.bankAccountNumber.trim();
     const bankIfscCode = draft.bankIfscCode.trim().toUpperCase();
-    const bankBranchName = draft.bankBranchName.trim();
+    const bankBranchName = collapseSpaces(draft.bankBranchName);
+    const { minDobDate, maxDobDate } = dobBounds(liveDate);
 
     if (!isValidPersonName(name, 3)) {
-      notify('Name must be at least 3 characters and contain only letters and spaces (no numbers or special characters).');
-      return null;
+      return failValidation('Name must be at least 3 characters, letters and spaces only, with no more than 3 identical consecutive letters.');
     }
-    if (!isValidLocalDateKey(dob) || dob > liveDate) {
-      notify('Enter a valid Date of birth in YYYY-MM-DD format; future dates are not allowed.');
-      return null;
+    if (!isValidLocalDateKey(dob) || dob > maxDobDate || dob < minDobDate) {
+      return failValidation(`Enter a valid Date of birth (age must be between 18 and 75 years).`);
     }
     if (!['Male', 'Female', 'Other'].includes(draft.gender.trim())) {
-      notify('Gender must be Male, Female, or Other.');
-      return null;
+      return failValidation('Gender must be Male, Female, or Other.');
     }
     if (!isValidIndianPhone(phone)) {
-      notify('Contact number must be a valid 10-digit Indian phone number.');
-      return null;
+      return failValidation('Contact number must be a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.');
     }
-    if (!isValidResidentialAddress(residentialAddress)) {
-      notify('Residential address may contain only letters, numbers, spaces, and common address symbols.');
-      return null;
+    if (/\s/.test(email) || !isGmailAddress(email)) {
+      return failValidation('Email address must be a valid @gmail.com address with no spaces.');
+    }
+    if (!isValidAddressArea(addressArea)) {
+      return failValidation('Area / Street must be at least 5 characters, contain at least 3 letters, and use only letters, numbers, spaces, #, and -.');
+    }
+    if (!isValidAddressPlace(addressCity) || !isValidAddressPlace(addressState) || !isValidAddressPlace(addressCountry)) {
+      return failValidation('City, State, and Country must contain at least 2 characters (letters and spaces only).');
     }
     if (!isValidPinCode(pinCode)) {
-      notify('PIN code must be exactly 6 digits.');
-      return null;
+      return failValidation('PIN code must be 6 digits and cannot start with 0.');
     }
     if (!isValidIndianPhone(emergencyContact)) {
-      notify('Emergency contact must be a valid 10-digit phone number.');
-      return null;
+      return failValidation('Emergency contact must be a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.');
+    }
+    if (emergencyContact === phone) {
+      return failValidation('Emergency contact number cannot be the same as the primary contact number.');
     }
     if (!isValidAadhaar(aadhaarNumber)) {
-      notify('Aadhaar number must be exactly 12 digits and cannot be a repeated single digit.');
-      return null;
+      return failValidation('Aadhaar number must be 12 digits, cannot start with 0 or 1, and cannot be all identical digits.');
     }
     if (!isValidPan(panNumber)) {
-      notify('PAN number must follow the standard format (e.g. ABCDE1234F).');
-      return null;
+      return failValidation('PAN number must follow the standard format (e.g. ABCDE1234F).');
     }
     if (!isValidPersonName(bankAccountHolder, 2)) {
-      notify('Account holder name must be at least 2 characters and contain only letters and spaces.');
-      return null;
+      return failValidation('Account holder name must be at least 2 characters, letters and spaces only, with no more than 3 identical consecutive letters.');
     }
     if (!isValidBankName(bankName)) {
-      notify('Enter a valid bank name.');
-      return null;
+      return failValidation('Bank name must be at least 2 characters, letters and spaces only, with no more than 3 identical consecutive letters.');
     }
     if (!isValidBankAccountNumber(bankAccountNumber)) {
-      notify('Bank account number must contain only 9 to 18 digits.');
-      return null;
+      return failValidation('Bank account number must be 9 to 18 digits and cannot be all identical digits.');
     }
     if (!isValidIfscCode(bankIfscCode)) {
-      notify('IFSC code must follow the standard 11-character format (e.g. HDFC0001234).');
-      return null;
+      return failValidation('IFSC code must be 4 uppercase letters followed by 7 digits (e.g. SBIN0001234).');
     }
     if (!isValidBranchName(bankBranchName)) {
-      notify('Enter a valid branch name.');
-      return null;
+      return failValidation('Branch name must be at least 2 characters (letters and spaces only).');
     }
     if (!['Savings', 'Current'].includes(draft.bankAccountType.trim())) {
-      notify('Account type must be Savings or Current.');
-      return null;
+      return failValidation('Account type must be Savings or Current.');
+    }
+
+    const allPeople = [...employees, ...admins].filter((person) => person.id !== draft.id);
+    if (allPeople.some((person) => String(person.phone || '').trim() === phone)) {
+      return failValidation('This contact number is already registered to another employee or admin.');
+    }
+    if (allPeople.some((person) => String(person.email || '').trim().toLowerCase() === email.toLowerCase()) || superAdmins.some((s) => s.email.toLowerCase() === email.toLowerCase())) {
+      return failValidation('This email address is already registered.');
+    }
+    if (allPeople.some((person) => normalizeAadhaar(person.aadhaarNumber) === aadhaarNumber)) {
+      return failValidation('This Aadhaar number is already registered to another user.');
+    }
+    if (allPeople.some((person) => String(person.panNumber || '').trim().toUpperCase() === panNumber)) {
+      return failValidation('This PAN number is already registered to another user.');
+    }
+    if (allPeople.some((person) => String(person.bankDetails?.accountNumber || '').trim() === bankAccountNumber)) {
+      return failValidation('This bank account number is already assigned to another user.');
     }
 
     return {
@@ -2730,6 +2795,10 @@ function App() {
       phone,
       dob,
       gender: draft.gender.trim(),
+      addressArea,
+      addressCity,
+      addressState,
+      addressCountry,
       residentialAddress,
       pinCode,
       emergencyContact,
@@ -3043,48 +3112,50 @@ function App() {
     setModal(null);
   };
 
+  const savingAdminRef = useRef(false);
   const saveNewAdmin = () => {
+    if (savingAdminRef.current) return;
     if (!isSuper) return notify('Only the Super Admin can create admin accounts.');
     const selected = activeEmployees.map((employee) => employee.id);
     const info = extractPersonalAndBankInfo();
     if (!info) return;
-    if (!draft.password?.trim()) return notify('A temporary password is required.');
-    if (!isNonNegativeNumber(draft.salary)) return notify('Enter a valid non-negative monthly salary.');
-    if (!isGmailAddress(info.email)) return notify('Admin email addresses must end with @gmail.com.');
-    const normalizedEmail = info.email.toLowerCase();
-    if (
-      superAdmins.some((superAdmin) => superAdmin.email.toLowerCase() === normalizedEmail)
-      || admins.some((admin) => admin.email.toLowerCase() === normalizedEmail)
-      || employees.some((employee) => employee.email.toLowerCase() === normalizedEmail)
-    ) return notify('That email address is already in use.');
-    const newId = id();
-    const usedAdminCodes = new Set(admins.map((item) => String(item.adminCode || '').trim().toUpperCase()).filter(Boolean));
-    let adminSeq = Math.max(nextAdminSeq, ...admins.map((item) => adminCodeNumber(item.adminCode) + 1));
-    while (usedAdminCodes.has(formatAdminCode(adminSeq))) adminSeq += 1;
-    const adminCode = formatAdminCode(adminSeq);
+    if (!isValidStrongPassword(draft.password)) return failValidation('Password must be at least 8 characters and include 1 uppercase letter, 1 number, and 1 special character.');
+    if (!collapseSpaces(draft.title)) return failValidation('Job title is required.');
+    if (!(Number(draft.salary) > 0)) return failValidation('Monthly salary must be greater than 0.');
     const modulePermissions = adminPermissions({ modulePermissions: draft.modulePermissions });
-    const deductions = demoPayrollDeductions(Number(draft.salary) || 0);
-    const newAdmin = {
-      id: newId,
-      adminCode,
-      ...info,
-      accountStatus: 'active',
-      password: draft.password.trim(),
-      title: draft.title || 'Admin',
-      salary: Number(draft.salary) || 0,
-      ...deductions,
-      paid: false,
-      leaves: [],
-      employeeIds: selected,
-      modulePermissions,
-      accessModule: modulePermissions.includes('payroll') ? 'payroll' : 'attendance',
-      loanRequests: [],
-    };
-    setAdmins((current) => [...current, newAdmin]);
-    setNextAdminSeq(adminSeq + 1);
-    setEmployees((current) => current.map((employee) => selected.includes(employee.id) && !employee.adminId ? { ...employee, adminId: newId } : employee));
-    log(`Created admin account for ${newAdmin.name} and assigned ${selected.length} employee${selected.length === 1 ? '' : 's'}.`);
-    setModal(null);
+    if (!modulePermissions.length) return failValidation('Select at least one module permission (Attendance or Payroll).');
+    savingAdminRef.current = true;
+    try {
+      const newId = id();
+      const usedAdminCodes = new Set(admins.map((item) => String(item.adminCode || '').trim().toUpperCase()).filter(Boolean));
+      let adminSeq = Math.max(nextAdminSeq, ...admins.map((item) => adminCodeNumber(item.adminCode) + 1));
+      while (usedAdminCodes.has(formatAdminCode(adminSeq))) adminSeq += 1;
+      const adminCode = formatAdminCode(adminSeq);
+      const deductions = demoPayrollDeductions(Number(draft.salary) || 0);
+      const newAdmin = {
+        id: newId,
+        adminCode,
+        ...info,
+        accountStatus: 'active',
+        password: draft.password.trim(),
+        title: collapseSpaces(draft.title),
+        salary: Number(draft.salary),
+        ...deductions,
+        paid: false,
+        leaves: [],
+        employeeIds: selected,
+        modulePermissions,
+        accessModule: modulePermissions.includes('payroll') ? 'payroll' : 'attendance',
+        loanRequests: [],
+      };
+      setAdmins((current) => [...current, newAdmin]);
+      setNextAdminSeq(adminSeq + 1);
+      setEmployees((current) => current.map((employee) => selected.includes(employee.id) && !employee.adminId ? { ...employee, adminId: newId } : employee));
+      log(`Created admin account for ${newAdmin.name} and assigned ${selected.length} employee${selected.length === 1 ? '' : 's'}.`);
+      setModal(null);
+    } finally {
+      savingAdminRef.current = false;
+    }
   };
 
   const savePayroll = (confirmed = false) => {
@@ -3352,7 +3423,7 @@ function App() {
     }
     if (!isPositiveInteger(draft.loanAmount)) return notify('Enter a valid positive whole-number loan amount.');
     if (!isValidLocalDateKey(draft.loanIssueDate)) return notify('Enter a valid loan issue date.');
-    if (!isPositiveInteger(draft.repaymentMonths)) return notify('Enter a valid positive whole-number repayment duration.');
+    if (!isPositiveInteger(draft.repaymentMonths) || Number(draft.repaymentMonths) > 60) return notify('Enter a valid repayment duration between 1 and 60 months.');
     const computedMonthlyRepayment = Number((Number(draft.loanAmount) / Number(draft.repaymentMonths)).toFixed(2));
     if (!(computedMonthlyRepayment > 0)) return notify('Monthly repayment amount must be greater than 0.');
     if (!String(draft.loanReason || '').trim()) return notify('Enter a reason or remarks for the loan.');
@@ -4667,38 +4738,63 @@ function App() {
   };
 
   const renderPersonalInfoFields = (emailLabel, extraFields = null, emailEditable = true) => {
-    const nameVal = String(draft.name || '').trim();
+    const nameVal = String(draft.name || '');
     const dobVal = String(draft.dob || '').trim();
     const phoneVal = String(draft.phone || '').trim();
-    const emailVal = String(draft.email || '').trim();
-    const addressVal = String(draft.residentialAddress || '').trim();
+    const emailVal = String(draft.email || '');
+    const areaVal = String(draft.addressArea || '');
+    const cityVal = String(draft.addressCity || '');
+    const stateVal = String(draft.addressState ?? 'Karnataka');
+    const countryVal = String(draft.addressCountry ?? 'India');
     const pinVal = String(draft.pinCode || '').trim();
     const emergencyVal = String(draft.emergencyContact || '').trim();
     const aadhaarVal = normalizeAadhaar(draft.aadhaarNumber || '');
     const panVal = String(draft.panNumber || '').trim().toUpperCase();
+    const { minDobDate, maxDobDate } = dobBounds(liveDate);
 
-    const nameError = draft.name !== undefined && !isValidPersonName(nameVal, 3) ? 'Name must be at least 3 characters (letters and spaces only).' : '';
-    const dobError = draft.dob !== undefined && (!isValidLocalDateKey(dobVal) || dobVal > liveDate) ? 'Enter a valid date of birth (YYYY-MM-DD); future dates are not allowed.' : '';
-    const phoneError = draft.phone !== undefined && !isValidIndianPhone(phoneVal) ? 'Enter a valid 10-digit Indian mobile number.' : '';
-    const emailError = draft.email !== undefined && !isGmailAddress(emailVal) ? 'Enter a valid @gmail.com email address.' : '';
-    const addressError = draft.residentialAddress !== undefined && !isValidResidentialAddress(addressVal) ? 'Enter a valid residential address (minimum 5 characters).' : '';
-    const pinError = draft.pinCode !== undefined && !isValidPinCode(pinVal) ? 'Enter a valid 6-digit PIN code.' : '';
-    const emergencyError = draft.emergencyContact !== undefined && !isValidIndianPhone(emergencyVal) ? 'Enter a valid 10-digit Indian mobile number.' : '';
-    const aadhaarError = draft.aadhaarNumber !== undefined && !isValidAadhaar(aadhaarVal) ? 'Enter a valid 12-digit Aadhaar number.' : '';
-    const panError = draft.panNumber !== undefined && !isValidPan(panVal) ? 'Enter a valid PAN number (e.g. ABCDE1234F).' : '';
+    const nameError = draft.name !== undefined && !isValidPersonName(nameVal, 3)
+      ? 'Name must be at least 3 characters (letters and spaces only; max 3 consecutive identical letters).' : '';
+    const dobError = draft.dob !== undefined && (!isValidLocalDateKey(dobVal) || dobVal > maxDobDate || dobVal < minDobDate)
+      ? 'Enter a valid date of birth (age must be between 18 and 75 years).' : '';
+    const phoneError = draft.phone !== undefined && !isValidIndianPhone(phoneVal)
+      ? 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.' : '';
+    const emailError = draft.email !== undefined && (/\s/.test(emailVal) || !isGmailAddress(emailVal.trim()))
+      ? 'Enter a valid @gmail.com email address with no spaces.' : '';
+    const areaError = draft.addressArea !== undefined && !isValidAddressArea(areaVal)
+      ? 'Minimum 5 characters, at least 3 letters, and only letters, numbers, spaces, #, and -.' : '';
+    const cityError = draft.addressCity !== undefined && !isValidAddressPlace(cityVal)
+      ? 'Enter a valid city (letters and spaces only, min 2 chars).' : '';
+    const stateError = draft.addressState !== undefined && !isValidAddressPlace(stateVal)
+      ? 'Enter a valid state (letters and spaces only, min 2 chars).' : '';
+    const countryError = draft.addressCountry !== undefined && !isValidAddressPlace(countryVal)
+      ? 'Enter a valid country (letters and spaces only, min 2 chars).' : '';
+    const pinError = draft.pinCode !== undefined && !isValidPinCode(pinVal)
+      ? 'PIN code must be 6 digits and cannot start with 0.' : '';
+    const emergencyError = draft.emergencyContact !== undefined
+      ? (!isValidIndianPhone(emergencyVal)
+        ? 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
+        : (emergencyVal === phoneVal && phoneVal ? 'Emergency contact cannot be the same as contact number.' : ''))
+      : '';
+    const aadhaarError = draft.aadhaarNumber !== undefined && !isValidAadhaar(aadhaarVal)
+      ? 'Aadhaar must be 12 digits, cannot start with 0 or 1, and cannot be all identical digits.' : '';
+    const panError = draft.panNumber !== undefined && !isValidPan(panVal)
+      ? 'Enter a valid PAN number (e.g. ABCDE1234F).' : '';
 
     return (
       <>
         <Text style={[styles.cardTitle, { marginBottom: 10 }]}>Personal Information</Text>
         <Field label="Name *" value={draft.name || ''} onChangeText={(value) => setDraft({ ...draft, name: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="Full name" error={nameError} />
-        <DobPickerField label="Date of birth *" value={draft.dob || ''} onChangeText={(value) => setDraft({ ...draft, dob: value })} maxDate={liveDate} error={dobError} />
+        <DobPickerField label="Date of birth *" value={draft.dob || ''} onChangeText={(value) => setDraft({ ...draft, dob: value })} maxDate={maxDobDate} error={dobError} />
         <Text style={styles.fieldLabel}>Gender *</Text>
         <View style={styles.choiceRow}>{['Male', 'Female', 'Other'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, gender: option })} style={[styles.choice, draft.gender === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.gender === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
         <Field label="Contact number *" leadingText="+91" value={draft.phone || ''} onChangeText={(value) => setDraft({ ...draft, phone: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={phoneError} />
-        <Field label={`${emailLabel} *`} value={draft.email || ''} onChangeText={(value) => setDraft({ ...draft, email: value })} keyboardType="email-address" placeholder="name@gmail.com" editable={emailEditable} error={emailError} />
+        <Field label={`${emailLabel} *`} value={draft.email || ''} onChangeText={(value) => setDraft({ ...draft, email: value.replace(/\s+/g, '') })} keyboardType="email-address" placeholder="name@gmail.com" editable={emailEditable} error={emailError} />
         {!emailEditable && <Text style={styles.caption}>Only the Super Admin can change an employee email address.</Text>}
         {extraFields}
-        <Field label="Residential address *" value={draft.residentialAddress || ''} onChangeText={(value) => setDraft({ ...draft, residentialAddress: value })} multiline error={addressError} />
+        <Field label="Area / Street *" value={draft.addressArea || ''} onChangeText={(value) => setDraft({ ...draft, addressArea: value.replace(/[^A-Za-z0-9\s#-]/g, '') })} placeholder="House/Flat #, Street, Area" error={areaError} />
+        <Field label="City *" value={draft.addressCity || ''} onChangeText={(value) => setDraft({ ...draft, addressCity: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="City" error={cityError} />
+        <Field label="State *" value={draft.addressState ?? 'Karnataka'} onChangeText={(value) => setDraft({ ...draft, addressState: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="Karnataka" error={stateError} />
+        <Field label="Country *" value={draft.addressCountry ?? 'India'} onChangeText={(value) => setDraft({ ...draft, addressCountry: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="India" error={countryError} />
         <Field label="PIN code *" value={draft.pinCode || ''} onChangeText={(value) => setDraft({ ...draft, pinCode: value.replace(/\D/g, '').slice(0, 6) })} keyboardType="numeric" placeholder="6-digit PIN code" error={pinError} />
         <Field label="Emergency contact *" leadingText="+91" value={draft.emergencyContact || ''} onChangeText={(value) => setDraft({ ...draft, emergencyContact: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={emergencyError} />
         <Field label="Aadhaar number *" value={draft.aadhaarNumber || ''} onChangeText={(value) => setDraft({ ...draft, aadhaarNumber: value.replace(/\D/g, '').slice(0, 12) })} keyboardType="numeric" placeholder="12-digit Aadhaar number" error={aadhaarError} />
@@ -4708,26 +4804,31 @@ function App() {
   };
 
   const renderBankInfoFields = () => {
-    const holderVal = String(draft.bankAccountHolder || '').trim();
-    const bankVal = String(draft.bankName || '').trim();
+    const holderVal = String(draft.bankAccountHolder || '');
+    const bankVal = String(draft.bankName || '');
     const accountVal = String(draft.bankAccountNumber || '').trim();
     const ifscVal = String(draft.bankIfscCode || '').trim().toUpperCase();
-    const branchVal = String(draft.bankBranchName || '').trim();
+    const branchVal = String(draft.bankBranchName || '');
 
-    const holderError = draft.bankAccountHolder !== undefined && !isValidPersonName(holderVal, 2) ? 'Account holder name must be at least 2 characters (letters and spaces only).' : '';
-    const bankError = draft.bankName !== undefined && !isValidBankName(bankVal) ? 'Enter a valid bank name.' : '';
-    const accountError = draft.bankAccountNumber !== undefined && !isValidBankAccountNumber(accountVal) ? 'Enter a valid account number (9 to 18 digits).' : '';
-    const ifscError = draft.bankIfscCode !== undefined && !isValidIfscCode(ifscVal) ? 'Enter a valid 11-character IFSC code (e.g. SBIN0001234).' : '';
-    const branchError = draft.bankBranchName !== undefined && !isValidBranchName(branchVal) ? 'Enter a valid branch name.' : '';
+    const holderError = draft.bankAccountHolder !== undefined && !isValidPersonName(holderVal, 2)
+      ? 'Account holder name must be at least 2 characters (letters and spaces only; max 3 consecutive identical letters).' : '';
+    const bankError = draft.bankName !== undefined && !isValidBankName(bankVal)
+      ? 'Bank name must be at least 2 characters (letters and spaces only; max 3 consecutive identical letters).' : '';
+    const accountError = draft.bankAccountNumber !== undefined && !isValidBankAccountNumber(accountVal)
+      ? 'Account number must be 9 to 18 digits and cannot be all identical digits.' : '';
+    const ifscError = draft.bankIfscCode !== undefined && !isValidIfscCode(ifscVal)
+      ? 'IFSC code must be 4 uppercase letters followed by 7 digits (e.g. SBIN0001234).' : '';
+    const branchError = draft.bankBranchName !== undefined && !isValidBranchName(branchVal)
+      ? 'Branch name must be at least 2 characters (letters and spaces only).' : '';
 
     return (
       <>
         <Text style={[styles.cardTitle, { marginTop: 8, marginBottom: 10 }]}>Bank Information</Text>
         <Field label="Account holder name *" value={draft.bankAccountHolder || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountHolder: value.replace(/[^A-Za-z\s]/g, '') })} error={holderError} />
-        <Field label="Bank name *" value={draft.bankName || ''} onChangeText={(value) => setDraft({ ...draft, bankName: value })} error={bankError} />
+        <Field label="Bank name *" value={draft.bankName || ''} onChangeText={(value) => setDraft({ ...draft, bankName: value.replace(/[^A-Za-z\s]/g, '') })} error={bankError} />
         <Field label="Account number *" value={draft.bankAccountNumber || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountNumber: value.replace(/\D/g, '').slice(0, 18) })} keyboardType="numeric" placeholder="9 to 18 digits" error={accountError} />
         <Field label="IFSC code *" value={draft.bankIfscCode || ''} onChangeText={(value) => setDraft({ ...draft, bankIfscCode: value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })} placeholder="e.g. SBIN0001234" error={ifscError} />
-        <Field label="Branch name *" value={draft.bankBranchName || ''} onChangeText={(value) => setDraft({ ...draft, bankBranchName: value })} error={branchError} />
+        <Field label="Branch name *" value={draft.bankBranchName || ''} onChangeText={(value) => setDraft({ ...draft, bankBranchName: value.replace(/[^A-Za-z\s]/g, '') })} error={branchError} />
         <Text style={styles.fieldLabel}>Account type *</Text>
         <View style={styles.choiceRow}>{['Savings', 'Current'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, bankAccountType: option })} style={[styles.choice, draft.bankAccountType === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.bankAccountType === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
       </>
@@ -4790,7 +4891,7 @@ function App() {
             ? <InAppDialog dialog={feedback} busy={feedbackBusy} onDismiss={dismissFeedback} onAction={handleFeedbackAction} />
             : <>
               <View style={styles.modalBackdrop}><View style={styles.modalCard}>
-                <ScrollView keyboardShouldPersistTaps="handled">
+                <ScrollView ref={modalScrollRef} keyboardShouldPersistTaps="handled">
                   <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'departments' ? 'Create departments' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
                     if (modal === 'employeeImportPreview') {
                       setEmployeeImportPreview(null);
@@ -4938,10 +5039,11 @@ function App() {
                     <Button title="Replace employee" onPress={saveEmployeeReplacement} />
                   </>}
                   {modal === 'newAdmin' && <>
-                    {renderPersonalInfoFields('Email address', <Field label="Password assigned by Super Admin *" value={draft.password || ''} onChangeText={(value) => setDraft({ ...draft, password: value })} secureTextEntry />)}
-                    <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
-                    <Field label="Monthly salary" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salary !== undefined && !String(draft.salary).trim() ? 'Enter a valid monthly salary (numbers only).' : ''} />
+                    {renderPersonalInfoFields('Email address', <Field label="Password assigned by Super Admin *" value={draft.password || ''} onChangeText={(value) => setDraft({ ...draft, password: value })} secureTextEntry error={draft.password !== undefined && !isValidStrongPassword(draft.password) ? 'Min 8 chars, 1 uppercase, 1 number, and 1 special character.' : ''} />)}
+                    <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !collapseSpaces(draft.title) ? 'Job title is required.' : ''} />
+                    <Field label="Monthly salary *" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salary !== undefined && !(Number(draft.salary) > 0) ? 'Monthly salary must be greater than 0.' : ''} />
                     {renderAdminPermissionFields()}
+                    {!adminPermissions({ modulePermissions: draft.modulePermissions }).length ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: -4, marginBottom: 8 }}>Select at least one module permission.</Text> : null}
                     {renderBankInfoFields()}
                     <Button title="Create admin account" onPress={saveNewAdmin} />
                   </>}
@@ -5053,7 +5155,7 @@ function App() {
                       error={draft.loanIssueDate !== undefined && (!isValidLocalDateKey(String(draft.loanIssueDate || '').trim()) || String(draft.loanIssueDate || '').trim() > liveDate) ? 'Enter a valid issue date in YYYY-MM-DD format (future dates not allowed).' : ''}
                     />
                     <Field
-                      label="Repayment duration (months) *"
+                      label="Repayment duration (months, max 60) *"
                       value={String(draft.repaymentMonths || '')}
                       onChangeText={(value) => {
                         const cleanMonths = value.replace(/\D/g, '');
@@ -5063,7 +5165,7 @@ function App() {
                         setDraft({ ...draft, repaymentMonths: cleanMonths, monthlyRepayment: monthly });
                       }}
                       keyboardType="numeric"
-                      error={draft.repaymentMonths !== undefined && !(Number(draft.repaymentMonths) > 0) ? 'Enter a valid duration in months (numbers only, greater than 0).' : ''}
+                      error={draft.repaymentMonths !== undefined && (!(Number(draft.repaymentMonths) > 0) || Number(draft.repaymentMonths) > 60) ? 'Enter a valid duration between 1 and 60 months.' : ''}
                     />
                     <Field
                       label="Monthly repayment amount (INR)"
