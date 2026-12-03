@@ -384,10 +384,16 @@ const replaceAttendanceRecord = (history, record) => [
   ...(Array.isArray(history) ? history : []).filter((item) => item.date !== record.date),
   record,
 ];
-const isValidPersonName = (value) => /^[A-Za-z]+(?:\s+[A-Za-z]+)*$/.test(String(value || '').trim());
-const isValidIndianPhone = (value) => /^\d{10}$/.test(String(value || '').trim());
+const isValidPersonName = (value, minLength = 2) => {
+  const trimmed = String(value || '').trim();
+  return trimmed.length >= minLength && /^[A-Za-z]+(?:\s+[A-Za-z]+)*$/.test(trimmed);
+};
+const isValidIndianPhone = (value) => /^[6-9]\d{9}$/.test(String(value || '').trim());
 const normalizeAadhaar = (value) => String(value || '').replace(/\s+/g, '');
-const isValidAadhaar = (value) => /^\d{12}$/.test(normalizeAadhaar(value));
+const isValidAadhaar = (value) => {
+  const digits = normalizeAadhaar(value);
+  return /^\d{12}$/.test(digits) && !/^(\d)\1{11}$/.test(digits);
+};
 const isValidPan = (value) => /^[A-Z]{5}\d{4}[A-Z]$/.test(String(value || '').trim().toUpperCase());
 const isValidPinCode = (value) => /^\d{6}$/.test(String(value || '').trim());
 const isValidResidentialAddress = (value) => /^(?=.*[A-Za-z0-9])[A-Za-z0-9\s,./#&()'-]{5,}$/.test(String(value || '').trim());
@@ -1167,13 +1173,18 @@ function Badge({ children, tone = 'blue' }) {
   return <View style={[styles.badge, styles[`badge_${tone}`]]}><Text style={[styles.badgeText, styles[`badgeText_${tone}`]]}>{children}</Text></View>;
 }
 
-function Field({ label, value, onChangeText, placeholder, secureTextEntry, keyboardType, multiline, editable = true, inputType, min, trailingAction }) {
+function Field({ label, value, onChangeText, placeholder, secureTextEntry, keyboardType, multiline, editable = true, inputType, min, trailingAction, error, leadingText }) {
   const [focused, setFocused] = useState(false);
   const reduceMotion = React.useContext(MotionContext);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <View style={trailingAction && styles.inputWithAction}>
+      <View style={[trailingAction && styles.inputWithAction, leadingText && { flexDirection: 'row', alignItems: 'center' }]}>
+        {leadingText ? (
+          <View style={[styles.input, { width: 'auto', paddingHorizontal: 12, marginRight: 8, backgroundColor: '#F2F4F7', justifyContent: 'center' }]} pointerEvents="none">
+            <Text style={{ color: '#344054', fontWeight: '600' }}>{leadingText}</Text>
+          </View>
+        ) : null}
         <TextInput
           value={value}
           onChangeText={onChangeText}
@@ -1183,19 +1194,24 @@ function Field({ label, value, onChangeText, placeholder, secureTextEntry, keybo
           keyboardType={keyboardType}
           multiline={multiline}
           editable={editable}
+          selectTextOnFocus={editable}
+          pointerEvents={editable ? 'auto' : 'none'}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           {...(Platform.OS === 'web' && inputType ? { type: inputType, min } : {})}
           style={[
             styles.input,
+            leadingText && { flex: 1 },
             multiline && styles.inputMultiline,
             trailingAction && styles.inputWithActionField,
             !reduceMotion && Platform.OS === 'web' && styles.inputMotion,
             focused && editable && styles.inputFocused,
+            Boolean(error) && { borderColor: '#DC2626' },
           ]}
         />
         {trailingAction}
       </View>
+      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -1210,10 +1226,12 @@ function DatePickerField({
   onChangeText,
   placeholder = 'YYYY-MM-DD',
   maxDate,
+  minDate,
   defaultDate,
   minYear = 1940,
   maxYearOffset = 0,
   calendarLabel = 'date',
+  error,
 }) {
   const [open, setOpen] = useState(false);
   const [pickingYear, setPickingYear] = useState(false);
@@ -1322,7 +1340,7 @@ function DatePickerField({
                     if (!day) return <View key={`dob-blank-${weekIndex}-${dayIndex}`} style={styles.dobDayBlank} />;
                     const dateKey = localDateKey(new Date(viewYear, viewMonth, day));
                     const isSelected = value === dateKey;
-                    const isDisabled = Boolean(maxDate && dateKey > maxDate);
+                    const isDisabled = Boolean((maxDate && dateKey > maxDate) || (minDate && dateKey < minDate));
                     return (
                       <Pressable
                         key={dateKey}
@@ -1355,19 +1373,23 @@ function DatePickerField({
           )}
         </View>
       )}
+      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
 
-function DobPickerField({ label, value, onChangeText, maxDate }) {
+function DobPickerField({ label, value, onChangeText, maxDate, error }) {
   return (
-    <DatePickerField
-      label={label}
-      value={value}
-      onChangeText={onChangeText}
-      maxDate={maxDate}
-      calendarLabel="date of birth"
-    />
+    <View>
+      <DatePickerField
+        label={label}
+        value={value}
+        onChangeText={(text) => onChangeText(String(text || '').replace(/[^0-9-]/g, '').slice(0, 10))}
+        maxDate={maxDate}
+        calendarLabel="date of birth"
+      />
+      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: -8, marginBottom: 8 }}>{error}</Text> : null}
+    </View>
   );
 }
 
@@ -1375,7 +1397,7 @@ function DobPickerField({ label, value, onChangeText, maxDate }) {
  * Searchable dropdown for selecting loan recipients:
  * multi-select with removable chips for Employees, single-select for Admins.
  */
-function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChangeSelectedIds, loanBalanceFn }) {
+function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChangeSelectedIds, loanBalanceFn, error = '' }) {
   const isEmployee = personType !== 'admin';
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -1487,6 +1509,7 @@ function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChan
           </ScrollView>
         </View>
       )}
+      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -1676,6 +1699,11 @@ function App() {
   });
   const [employees, setEmployees] = useState(initialEmployeeSetup.employees);
   const [nextEmployeeSeq, setNextEmployeeSeq] = useState(initialEmployeeSetup.nextSeq);
+  const [departments, setDepartments] = useState(() => (
+    Array.isArray(savedWorkspace?.departments) && savedWorkspace.departments.length
+      ? savedWorkspace.departments
+      : ['Engineering', 'Product', 'People', 'Finance', 'Operations', 'Marketing', 'Data', 'General']
+  ));
   const [holidays, setHolidays] = useState(() => (savedWorkspace?.holidays || savedWorkspace?.publicEvents || []).map((holiday) => ({
     ...holiday,
     category: HOLIDAY_CATEGORIES.includes(holiday.category) ? holiday.category : 'Public',
@@ -1757,6 +1785,7 @@ function App() {
     window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
       admins,
       employees,
+      departments,
       holidays,
       payrollMonth,
       attendanceDate,
@@ -2634,12 +2663,16 @@ function App() {
     const bankIfscCode = draft.bankIfscCode.trim().toUpperCase();
     const bankBranchName = draft.bankBranchName.trim();
 
-    if (!isValidPersonName(name)) {
-      notify('Name must contain only letters and spaces (no numbers or special characters).');
+    if (!isValidPersonName(name, 3)) {
+      notify('Name must be at least 3 characters and contain only letters and spaces (no numbers or special characters).');
       return null;
     }
     if (!isValidLocalDateKey(dob) || dob > liveDate) {
       notify('Enter a valid Date of birth in YYYY-MM-DD format; future dates are not allowed.');
+      return null;
+    }
+    if (!['Male', 'Female', 'Other'].includes(draft.gender.trim())) {
+      notify('Gender must be Male, Female, or Other.');
       return null;
     }
     if (!isValidIndianPhone(phone)) {
@@ -2659,15 +2692,15 @@ function App() {
       return null;
     }
     if (!isValidAadhaar(aadhaarNumber)) {
-      notify('Aadhaar number must be exactly 12 digits.');
+      notify('Aadhaar number must be exactly 12 digits and cannot be a repeated single digit.');
       return null;
     }
     if (!isValidPan(panNumber)) {
       notify('PAN number must follow the standard format (e.g. ABCDE1234F).');
       return null;
     }
-    if (!isValidPersonName(bankAccountHolder)) {
-      notify('Account holder name must contain only letters and spaces.');
+    if (!isValidPersonName(bankAccountHolder, 2)) {
+      notify('Account holder name must be at least 2 characters and contain only letters and spaces.');
       return null;
     }
     if (!isValidBankName(bankName)) {
@@ -2684,6 +2717,10 @@ function App() {
     }
     if (!isValidBranchName(bankBranchName)) {
       notify('Enter a valid branch name.');
+      return null;
+    }
+    if (!['Savings', 'Current'].includes(draft.bankAccountType.trim())) {
+      notify('Account type must be Savings or Current.');
       return null;
     }
 
@@ -2709,31 +2746,44 @@ function App() {
     };
   };
 
+  const savingEmployeeRef = useRef(false);
   const saveNewEmployee = () => {
+    if (savingEmployeeRef.current) return;
     if (!isSuper) return notify('Only the Super Admin can create employee accounts.');
     const info = extractPersonalAndBankInfo();
     if (!info) return;
     if (!isGmailAddress(info.email)) return notify('Employee email addresses must end with @gmail.com.');
+    const jobTitle = String(draft.title || '').trim();
+    const department = String(draft.department || '').trim();
+    const shift = String(draft.shift || '').trim();
+    if (!jobTitle) return notify('Job title is required and cannot be empty.');
+    if (!department) return notify('Department is required and cannot be empty.');
+    if (!shift) return notify('Please select a shift.');
     if (
       employees.some((employee) => employee.email.toLowerCase() === info.email.toLowerCase())
       || admins.some((admin) => admin.email.toLowerCase() === info.email.toLowerCase())
       || superAdmins.some((superAdmin) => superAdmin.email.toLowerCase() === info.email.toLowerCase())
     ) return notify('That email address is already in use.');
-    const deductions = demoPayrollDeductions(15000);
-    const usedCodes = new Set(employees.map((item) => String(item.employeeCode || '').trim().toUpperCase()).filter(Boolean));
-    let seq = Math.max(nextEmployeeSeq, ...employees.map((item) => employeeCodeNumber(item.employeeCode) + 1));
-    while (usedCodes.has(formatEmployeeCode(seq))) seq += 1;
-    const employeeCode = formatEmployeeCode(seq);
-    const employee = {
-      id: id(), employeeCode, ...info, accountStatus: 'active',
-      title: draft.title || 'Employee', department: draft.department || 'General', adminId: null,
-      shift: draft.shift || '09:00 – 17:00', attendance: 'Not recorded', punchIn: '—', punchOut: '—',
-      breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—', leaves: [], base: 15000, overtime: 0, ...deductions, paid: false, loanRequests: [],
-    };
-    setEmployees((current) => [...current, employee]);
-    setNextEmployeeSeq(seq + 1);
-    log(`Added employee ${employee.name} (${employeeCode}) to the unassigned employee pool.`);
-    setModal(null);
+    savingEmployeeRef.current = true;
+    try {
+      const deductions = demoPayrollDeductions(15000);
+      const usedCodes = new Set(employees.map((item) => String(item.employeeCode || '').trim().toUpperCase()).filter(Boolean));
+      let seq = Math.max(nextEmployeeSeq, ...employees.map((item) => employeeCodeNumber(item.employeeCode) + 1));
+      while (usedCodes.has(formatEmployeeCode(seq))) seq += 1;
+      const employeeCode = formatEmployeeCode(seq);
+      const employee = {
+        id: id(), employeeCode, ...info, accountStatus: 'active',
+        title: jobTitle, department, adminId: null,
+        shift, attendance: 'Not recorded', punchIn: '—', punchOut: '—',
+        breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—', leaves: [], base: 15000, overtime: 0, ...deductions, paid: false, loanRequests: [],
+      };
+      setEmployees((current) => [...current, employee]);
+      setNextEmployeeSeq(seq + 1);
+      log(`Added employee ${employee.name} (${employeeCode}).`);
+      setModal(null);
+    } finally {
+      savingEmployeeRef.current = false;
+    }
   };
 
   const prepareEmployeeImport = async (file) => {
@@ -3303,16 +3353,13 @@ function App() {
     if (!isPositiveInteger(draft.loanAmount)) return notify('Enter a valid positive whole-number loan amount.');
     if (!isValidLocalDateKey(draft.loanIssueDate)) return notify('Enter a valid loan issue date.');
     if (!isPositiveInteger(draft.repaymentMonths)) return notify('Enter a valid positive whole-number repayment duration.');
-    if (!isPositiveInteger(draft.monthlyRepayment)) return notify('Enter a valid positive whole-number monthly repayment amount.');
-    if (Number(draft.monthlyRepayment) > Number(draft.loanAmount)) return notify('Monthly repayment cannot exceed the loan amount.');
-    if (Math.ceil(Number(draft.loanAmount) / Number(draft.monthlyRepayment)) !== Number(draft.repaymentMonths)) {
-      return notify('Repayment duration must match the loan amount and monthly repayment; the final installment is capped to the remaining balance.');
-    }
+    const computedMonthlyRepayment = Number((Number(draft.loanAmount) / Number(draft.repaymentMonths)).toFixed(2));
+    if (!(computedMonthlyRepayment > 0)) return notify('Monthly repayment amount must be greater than 0.');
     if (!String(draft.loanReason || '').trim()) return notify('Enter a reason or remarks for the loan.');
 
     const amount = Number(draft.loanAmount);
     const duration = Number(draft.repaymentMonths);
-    const monthlyRepayment = Number(draft.monthlyRepayment);
+    const monthlyRepayment = computedMonthlyRepayment;
     const issueDate = draft.loanIssueDate.trim();
     const repaymentStartMonth = payrollMonthFromDate(issueDate);
     if (!repaymentStartMonth) return notify('Enter a valid loan issue date.');
@@ -3814,7 +3861,7 @@ function App() {
   const renderAdmins = () => {
     if (!isSuper) return null;
     return <>
-      <SectionTitle title="Admin accounts" subtitle="Assign modules and employees. Employees can be assigned to multiple admins." action={<View style={styles.rowActions}><Button title="+ Add employee" variant="outline" small onPress={() => showModal('newEmployee', {})} /><Button title="+ Add admin" small onPress={() => showModal('newAdmin', { employeeIds: [], salary: '20000', accessModule: 'attendance', modulePermissions: ['attendance'] })} /></View>} />
+      <SectionTitle title="Admin accounts" subtitle="Assign modules and employees. Employees can be assigned to multiple admins." action={<View style={styles.rowActions}><Button title="+ Create departments" variant="outline" small onPress={() => showModal('departments', { newDepartment: '' })} /><Button title="+ Add employee" variant="outline" small onPress={() => showModal('newEmployee', {})} /><Button title="+ Add admin" small onPress={() => showModal('newAdmin', { employeeIds: [], salary: '20000', accessModule: 'attendance', modulePermissions: ['attendance'] })} /></View>} />
       {isSuper && <View style={styles.panel}>
         <SectionTitle title="Super Admin account" subtitle="Organisation-wide access." />
         {superAdmins.map((superAdmin) => <View key={superAdmin.id} style={styles.adminSalaryRow}>
@@ -4495,10 +4542,26 @@ function App() {
         <SectionTitle
           title={editingHolidayId ? 'Edit holiday' : 'Add holiday'}
         />
-        <Field label="Holiday name *" value={holidayDraft.name} onChangeText={(value) => setHolidayDraft({ ...holidayDraft, name: value })} placeholder="Holiday name" />
+        <Field label="Holiday name *" value={holidayDraft.name} onChangeText={(value) => setHolidayDraft({ ...holidayDraft, name: value })} placeholder="Holiday name" error={holidayDraft.name !== undefined && !String(holidayDraft.name || '').trim() ? 'Holiday name is required.' : ''} />
         <Text style={styles.fieldLabel}>Holiday category *</Text>
         <View style={styles.choiceRow}>{HOLIDAY_CATEGORIES.map((category) => <Pressable key={category} onPress={() => setHolidayDraft({ ...holidayDraft, category })} style={[styles.choice, holidayDraft.category === category && styles.choiceActive]}><Text style={[styles.choiceText, holidayDraft.category === category && styles.choiceTextActive]}>{category}</Text></Pressable>)}</View>
-        <Field label="Holiday date *" value={holidayDraft.date} onChangeText={(value) => setHolidayDraft({ ...holidayDraft, date: value })} inputType="date" min={liveDate} />
+        <DatePickerField
+          label="Holiday date *"
+          value={holidayDraft.date}
+          onChangeText={(value) => setHolidayDraft({ ...holidayDraft, date: String(value || '').replace(/[^0-9-]/g, '').slice(0, 10) })}
+          minDate={liveDate}
+          defaultDate={liveDate}
+          maxYearOffset={5}
+          calendarLabel="holiday date"
+          error={(() => {
+            const d = String(holidayDraft.date || '').trim();
+            if (!isValidLocalDateKey(d)) return 'Enter a valid holiday date in YYYY-MM-DD format.';
+            if (d < liveDate) return 'Holidays can only be scheduled for today or a future date.';
+            const [y, m, day] = d.split('-').map(Number);
+            if (new Date(y, m - 1, day).getDay() === 0) return 'Sunday is already a weekly holiday and cannot be added as a holiday.';
+            return '';
+          })()}
+        />
         <Field label="Description (optional)" value={holidayDraft.description} onChangeText={(value) => setHolidayDraft({ ...holidayDraft, description: value })} placeholder="Additional holiday details" multiline />
         <View style={styles.rowActions}>
           <Button title={editingHolidayId ? 'Save holiday changes' : 'Add Holiday'} small onPress={saveHoliday} />
@@ -4603,37 +4666,73 @@ function App() {
     </View>;
   };
 
-  const renderPersonalInfoFields = (emailLabel, extraFields = null, emailEditable = true) => (
-    <>
-      <Text style={[styles.cardTitle, { marginBottom: 10 }]}>Personal Information</Text>
-      <Field label="Name *" value={draft.name || ''} onChangeText={(value) => setDraft({ ...draft, name: value })} placeholder="Full name" />
-      <DobPickerField label="Date of birth *" value={draft.dob || ''} onChangeText={(value) => setDraft({ ...draft, dob: value })} maxDate={liveDate} />
-      <Text style={styles.fieldLabel}>Gender *</Text>
-      <View style={styles.choiceRow}>{['Male', 'Female', 'Other'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, gender: option })} style={[styles.choice, draft.gender === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.gender === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
-      <Field label="Contact number *" value={draft.phone || ''} onChangeText={(value) => setDraft({ ...draft, phone: value })} keyboardType="phone-pad" placeholder="10-digit phone number" />
-      <Field label={`${emailLabel} *`} value={draft.email || ''} onChangeText={(value) => setDraft({ ...draft, email: value })} keyboardType="email-address" placeholder="name@gmail.com" editable={emailEditable} />
-      {!emailEditable && <Text style={styles.caption}>Only the Super Admin can change an employee email address.</Text>}
-      {extraFields}
-      <Field label="Residential address *" value={draft.residentialAddress || ''} onChangeText={(value) => setDraft({ ...draft, residentialAddress: value })} multiline />
-      <Field label="PIN code *" value={draft.pinCode || ''} onChangeText={(value) => setDraft({ ...draft, pinCode: value })} keyboardType="numeric" placeholder="6-digit PIN code" />
-      <Field label="Emergency contact *" value={draft.emergencyContact || ''} onChangeText={(value) => setDraft({ ...draft, emergencyContact: value })} keyboardType="phone-pad" placeholder="10-digit phone number" />
-      <Field label="Aadhaar number *" value={draft.aadhaarNumber || ''} onChangeText={(value) => setDraft({ ...draft, aadhaarNumber: value })} keyboardType="numeric" placeholder="12-digit Aadhaar number" />
-      <Field label="PAN number *" value={draft.panNumber || ''} onChangeText={(value) => setDraft({ ...draft, panNumber: value.toUpperCase() })} placeholder="e.g. ABCDE1234F" />
-    </>
-  );
+  const renderPersonalInfoFields = (emailLabel, extraFields = null, emailEditable = true) => {
+    const nameVal = String(draft.name || '').trim();
+    const dobVal = String(draft.dob || '').trim();
+    const phoneVal = String(draft.phone || '').trim();
+    const emailVal = String(draft.email || '').trim();
+    const addressVal = String(draft.residentialAddress || '').trim();
+    const pinVal = String(draft.pinCode || '').trim();
+    const emergencyVal = String(draft.emergencyContact || '').trim();
+    const aadhaarVal = normalizeAadhaar(draft.aadhaarNumber || '');
+    const panVal = String(draft.panNumber || '').trim().toUpperCase();
 
-  const renderBankInfoFields = () => (
-    <>
-      <Text style={[styles.cardTitle, { marginTop: 8, marginBottom: 10 }]}>Bank Information</Text>
-      <Field label="Account holder name *" value={draft.bankAccountHolder || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountHolder: value })} />
-      <Field label="Bank name *" value={draft.bankName || ''} onChangeText={(value) => setDraft({ ...draft, bankName: value })} />
-      <Field label="Account number *" value={draft.bankAccountNumber || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountNumber: value })} keyboardType="numeric" placeholder="9 to 18 digits" />
-      <Field label="IFSC code *" value={draft.bankIfscCode || ''} onChangeText={(value) => setDraft({ ...draft, bankIfscCode: value.toUpperCase() })} placeholder="e.g. HDFC0001234" />
-      <Field label="Branch name *" value={draft.bankBranchName || ''} onChangeText={(value) => setDraft({ ...draft, bankBranchName: value })} />
-      <Text style={styles.fieldLabel}>Account type *</Text>
-      <View style={styles.choiceRow}>{['Savings', 'Current'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, bankAccountType: option })} style={[styles.choice, draft.bankAccountType === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.bankAccountType === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
-    </>
-  );
+    const nameError = draft.name !== undefined && !isValidPersonName(nameVal, 3) ? 'Name must be at least 3 characters (letters and spaces only).' : '';
+    const dobError = draft.dob !== undefined && (!isValidLocalDateKey(dobVal) || dobVal > liveDate) ? 'Enter a valid date of birth (YYYY-MM-DD); future dates are not allowed.' : '';
+    const phoneError = draft.phone !== undefined && !isValidIndianPhone(phoneVal) ? 'Enter a valid 10-digit Indian mobile number.' : '';
+    const emailError = draft.email !== undefined && !isGmailAddress(emailVal) ? 'Enter a valid @gmail.com email address.' : '';
+    const addressError = draft.residentialAddress !== undefined && !isValidResidentialAddress(addressVal) ? 'Enter a valid residential address (minimum 5 characters).' : '';
+    const pinError = draft.pinCode !== undefined && !isValidPinCode(pinVal) ? 'Enter a valid 6-digit PIN code.' : '';
+    const emergencyError = draft.emergencyContact !== undefined && !isValidIndianPhone(emergencyVal) ? 'Enter a valid 10-digit Indian mobile number.' : '';
+    const aadhaarError = draft.aadhaarNumber !== undefined && !isValidAadhaar(aadhaarVal) ? 'Enter a valid 12-digit Aadhaar number.' : '';
+    const panError = draft.panNumber !== undefined && !isValidPan(panVal) ? 'Enter a valid PAN number (e.g. ABCDE1234F).' : '';
+
+    return (
+      <>
+        <Text style={[styles.cardTitle, { marginBottom: 10 }]}>Personal Information</Text>
+        <Field label="Name *" value={draft.name || ''} onChangeText={(value) => setDraft({ ...draft, name: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="Full name" error={nameError} />
+        <DobPickerField label="Date of birth *" value={draft.dob || ''} onChangeText={(value) => setDraft({ ...draft, dob: value })} maxDate={liveDate} error={dobError} />
+        <Text style={styles.fieldLabel}>Gender *</Text>
+        <View style={styles.choiceRow}>{['Male', 'Female', 'Other'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, gender: option })} style={[styles.choice, draft.gender === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.gender === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
+        <Field label="Contact number *" leadingText="+91" value={draft.phone || ''} onChangeText={(value) => setDraft({ ...draft, phone: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={phoneError} />
+        <Field label={`${emailLabel} *`} value={draft.email || ''} onChangeText={(value) => setDraft({ ...draft, email: value })} keyboardType="email-address" placeholder="name@gmail.com" editable={emailEditable} error={emailError} />
+        {!emailEditable && <Text style={styles.caption}>Only the Super Admin can change an employee email address.</Text>}
+        {extraFields}
+        <Field label="Residential address *" value={draft.residentialAddress || ''} onChangeText={(value) => setDraft({ ...draft, residentialAddress: value })} multiline error={addressError} />
+        <Field label="PIN code *" value={draft.pinCode || ''} onChangeText={(value) => setDraft({ ...draft, pinCode: value.replace(/\D/g, '').slice(0, 6) })} keyboardType="numeric" placeholder="6-digit PIN code" error={pinError} />
+        <Field label="Emergency contact *" leadingText="+91" value={draft.emergencyContact || ''} onChangeText={(value) => setDraft({ ...draft, emergencyContact: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={emergencyError} />
+        <Field label="Aadhaar number *" value={draft.aadhaarNumber || ''} onChangeText={(value) => setDraft({ ...draft, aadhaarNumber: value.replace(/\D/g, '').slice(0, 12) })} keyboardType="numeric" placeholder="12-digit Aadhaar number" error={aadhaarError} />
+        <Field label="PAN number *" value={draft.panNumber || ''} onChangeText={(value) => setDraft({ ...draft, panNumber: value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })} placeholder="e.g. ABCDE1234F" error={panError} />
+      </>
+    );
+  };
+
+  const renderBankInfoFields = () => {
+    const holderVal = String(draft.bankAccountHolder || '').trim();
+    const bankVal = String(draft.bankName || '').trim();
+    const accountVal = String(draft.bankAccountNumber || '').trim();
+    const ifscVal = String(draft.bankIfscCode || '').trim().toUpperCase();
+    const branchVal = String(draft.bankBranchName || '').trim();
+
+    const holderError = draft.bankAccountHolder !== undefined && !isValidPersonName(holderVal, 2) ? 'Account holder name must be at least 2 characters (letters and spaces only).' : '';
+    const bankError = draft.bankName !== undefined && !isValidBankName(bankVal) ? 'Enter a valid bank name.' : '';
+    const accountError = draft.bankAccountNumber !== undefined && !isValidBankAccountNumber(accountVal) ? 'Enter a valid account number (9 to 18 digits).' : '';
+    const ifscError = draft.bankIfscCode !== undefined && !isValidIfscCode(ifscVal) ? 'Enter a valid 11-character IFSC code (e.g. SBIN0001234).' : '';
+    const branchError = draft.bankBranchName !== undefined && !isValidBranchName(branchVal) ? 'Enter a valid branch name.' : '';
+
+    return (
+      <>
+        <Text style={[styles.cardTitle, { marginTop: 8, marginBottom: 10 }]}>Bank Information</Text>
+        <Field label="Account holder name *" value={draft.bankAccountHolder || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountHolder: value.replace(/[^A-Za-z\s]/g, '') })} error={holderError} />
+        <Field label="Bank name *" value={draft.bankName || ''} onChangeText={(value) => setDraft({ ...draft, bankName: value })} error={bankError} />
+        <Field label="Account number *" value={draft.bankAccountNumber || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountNumber: value.replace(/\D/g, '').slice(0, 18) })} keyboardType="numeric" placeholder="9 to 18 digits" error={accountError} />
+        <Field label="IFSC code *" value={draft.bankIfscCode || ''} onChangeText={(value) => setDraft({ ...draft, bankIfscCode: value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })} placeholder="e.g. SBIN0001234" error={ifscError} />
+        <Field label="Branch name *" value={draft.bankBranchName || ''} onChangeText={(value) => setDraft({ ...draft, bankBranchName: value })} error={branchError} />
+        <Text style={styles.fieldLabel}>Account type *</Text>
+        <View style={styles.choiceRow}>{['Savings', 'Current'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, bankAccountType: option })} style={[styles.choice, draft.bankAccountType === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.bankAccountType === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
+      </>
+    );
+  };
 
   const selectedAdminHistory = admins.find((admin) => admin.id === selectedAdminHistoryId);
   const loanEditPerson = draft.personType === 'employee'
@@ -4692,7 +4791,7 @@ function App() {
             : <>
               <View style={styles.modalBackdrop}><View style={styles.modalCard}>
                 <ScrollView keyboardShouldPersistTaps="handled">
-                  <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
+                  <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'departments' ? 'Create departments' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
                     if (modal === 'employeeImportPreview') {
                       setEmployeeImportPreview(null);
                       employeeImportCommittedRef.current = false;
@@ -4760,14 +4859,58 @@ function App() {
                       }} />
                     </View>
                   </>}
+                  {modal === 'departments' && <>
+                    <Text style={styles.bodyText}>Manage the master list of departments available when adding employees.</Text>
+                    <Field
+                      label="New department name"
+                      value={draft.newDepartment || ''}
+                      onChangeText={(value) => setDraft({ ...draft, newDepartment: value })}
+                      placeholder="e.g. Human Resources"
+                    />
+                    <Button
+                      title="Add Department"
+                      onPress={() => {
+                        const name = String(draft.newDepartment || '').trim();
+                        if (!name) return notify('Enter a department name.');
+                        if (departments.some((d) => d.toLowerCase() === name.toLowerCase())) return notify('Department already exists.');
+                        setDepartments((current) => [...current, name]);
+                        setDraft({ ...draft, newDepartment: '' });
+                        log(`Added department ${name}.`);
+                      }}
+                    />
+                    <View style={{ marginTop: 12 }}>
+                      {departments.map((dept) => (
+                        <View key={dept} style={[styles.checkRow, { justifyContent: 'space-between' }]}>
+                          <Text style={styles.checkLabel}>{dept}</Text>
+                          <Pressable onPress={() => setDepartments((current) => current.filter((d) => d !== dept))}>
+                            <Text style={{ color: '#DC2626', fontWeight: '600' }}>Remove</Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  </>}
                   {modal === 'newEmployee' && <>
                     <Field label="Employee ID (auto-generated)" value={formatEmployeeCode(Math.max(nextEmployeeSeq, ...employees.map((item) => employeeCodeNumber(item.employeeCode) + 1)))} editable={false} />
                     {renderPersonalInfoFields('Email address', null, isSuper)}
-                    <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
-                    <Field label="Department" value={draft.department || ''} onChangeText={(value) => setDraft({ ...draft, department: value })} />
-                    <Field label="Shift" value={draft.shift || ''} onChangeText={(value) => setDraft({ ...draft, shift: value })} />
+                    <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !String(draft.title || '').trim() ? 'Job title is required.' : ''} />
+                    <Text style={styles.fieldLabel}>Department *</Text>
+                    <View style={styles.choiceRow}>
+                      {departments.map((option) => (
+                        <Pressable key={option} onPress={() => setDraft({ ...draft, department: option })} style={[styles.choice, draft.department === option && styles.choiceActive]}>
+                          <Text style={[styles.choiceText, draft.department === option && styles.choiceTextActive]}>{option}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Text style={styles.fieldLabel}>Shift *</Text>
+                    <View style={styles.choiceRow}>
+                      {['08:00 – 16:00', '09:00 – 17:00', '10:00 – 18:00', '14:00 – 22:00', '22:00 – 06:00'].map((option) => (
+                        <Pressable key={option} onPress={() => setDraft({ ...draft, shift: option })} style={[styles.choice, draft.shift === option && styles.choiceActive]}>
+                          <Text style={[styles.choiceText, draft.shift === option && styles.choiceTextActive]}>{option}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
                     {renderBankInfoFields()}
-                    <Button title="Add unassigned employee" onPress={saveNewEmployee} />
+                    <Button title="Add Employee" onPress={saveNewEmployee} />
                   </>}
                   {modal === 'team' && <>
                     <Text style={styles.bodyText}>Select employees for {admins.find((admin) => admin.id === draft.id)?.name}. Employees can be assigned to multiple admins.</Text>
@@ -4797,7 +4940,7 @@ function App() {
                   {modal === 'newAdmin' && <>
                     {renderPersonalInfoFields('Email address', <Field label="Password assigned by Super Admin *" value={draft.password || ''} onChangeText={(value) => setDraft({ ...draft, password: value })} secureTextEntry />)}
                     <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
-                    <Field label="Monthly salary" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value })} keyboardType="numeric" />
+                    <Field label="Monthly salary" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salary !== undefined && !String(draft.salary).trim() ? 'Enter a valid monthly salary (numbers only).' : ''} />
                     {renderAdminPermissionFields()}
                     {renderBankInfoFields()}
                     <Button title="Create admin account" onPress={saveNewAdmin} />
@@ -4887,11 +5030,54 @@ function App() {
                       <Text style={styles.noticeTitle}>{loanEditPerson?.name || 'Loan recipient'} · {draft.personType === 'employee' ? displayEmployeeId(loanEditPerson) : displayAdminId(loanEditPerson)} · {draft.personType === 'employee' ? 'Employee' : 'Admin'}</Text>
                       <Text style={styles.noticeText}>Update the existing loan record. Payroll repayment history is retained.</Text>
                     </View>}
-                    <Field label="Loan amount (INR)" value={draft.loanAmount || ''} onChangeText={(value) => setDraft({ ...draft, loanAmount: value })} keyboardType="numeric" />
-                    <Field label="Loan issue date" value={draft.loanIssueDate || ''} onChangeText={(value) => setDraft({ ...draft, loanIssueDate: value })} inputType="date" />
-                    <Field label="Repayment duration (months)" value={draft.repaymentMonths || ''} onChangeText={(value) => setDraft({ ...draft, repaymentMonths: value })} keyboardType="numeric" />
-                    <Field label="Monthly repayment amount (INR)" value={draft.monthlyRepayment || ''} onChangeText={(value) => setDraft({ ...draft, monthlyRepayment: value })} keyboardType="numeric" />
-                    <Field label="Reason / remarks" value={draft.loanReason || ''} onChangeText={(value) => setDraft({ ...draft, loanReason: value })} multiline />
+                    <Field
+                      label="Loan amount (INR) *"
+                      value={String(draft.loanAmount || '')}
+                      onChangeText={(value) => {
+                        const cleanAmount = value.replace(/\D/g, '');
+                        const monthly = Number(cleanAmount) > 0 && Number(draft.repaymentMonths) > 0
+                          ? (Number(cleanAmount) / Number(draft.repaymentMonths)).toFixed(2)
+                          : '';
+                        setDraft({ ...draft, loanAmount: cleanAmount, monthlyRepayment: monthly });
+                      }}
+                      keyboardType="numeric"
+                      error={draft.loanAmount !== undefined && !(Number(draft.loanAmount) > 0) ? 'Enter a valid loan amount (numbers only, greater than 0).' : ''}
+                    />
+                    <DatePickerField
+                      label="Loan issue date *"
+                      value={String(draft.loanIssueDate || '')}
+                      onChangeText={(value) => setDraft({ ...draft, loanIssueDate: String(value || '').replace(/[^0-9-]/g, '').slice(0, 10) })}
+                      maxDate={liveDate}
+                      defaultDate={liveDate}
+                      calendarLabel="loan issue date"
+                      error={draft.loanIssueDate !== undefined && (!isValidLocalDateKey(String(draft.loanIssueDate || '').trim()) || String(draft.loanIssueDate || '').trim() > liveDate) ? 'Enter a valid issue date in YYYY-MM-DD format (future dates not allowed).' : ''}
+                    />
+                    <Field
+                      label="Repayment duration (months) *"
+                      value={String(draft.repaymentMonths || '')}
+                      onChangeText={(value) => {
+                        const cleanMonths = value.replace(/\D/g, '');
+                        const monthly = Number(draft.loanAmount) > 0 && Number(cleanMonths) > 0
+                          ? (Number(draft.loanAmount) / Number(cleanMonths)).toFixed(2)
+                          : '';
+                        setDraft({ ...draft, repaymentMonths: cleanMonths, monthlyRepayment: monthly });
+                      }}
+                      keyboardType="numeric"
+                      error={draft.repaymentMonths !== undefined && !(Number(draft.repaymentMonths) > 0) ? 'Enter a valid duration in months (numbers only, greater than 0).' : ''}
+                    />
+                    <Field
+                      label="Monthly repayment amount (INR)"
+                      value={Number(draft.loanAmount) > 0 && Number(draft.repaymentMonths) > 0 ? (Number(draft.loanAmount) / Number(draft.repaymentMonths)).toFixed(2) : ''}
+                      editable={false}
+                      placeholder="Auto-calculated (Loan Amount ÷ Duration)"
+                    />
+                    <Field
+                      label="Reason / remarks *"
+                      value={draft.loanReason || ''}
+                      onChangeText={(value) => setDraft({ ...draft, loanReason: value })}
+                      multiline
+                      error={draft.loanReason !== undefined && !String(draft.loanReason || '').trim() ? 'Reason / remarks is required.' : ''}
+                    />
                     {Number(draft.loanAmount) > 0 && Number(draft.monthlyRepayment) > 0 && Number(draft.repaymentMonths) > 0 && <Text style={styles.caption}>Scheduled installments: {Math.ceil(Number(draft.loanAmount) / Number(draft.monthlyRepayment))}; final installment is capped at the remaining balance.</Text>}
                     <View style={styles.rowActions}>
                       <Button title={draft.loanId ? 'Save loan changes' : 'Record loan'} small onPress={saveLoanRecord} />
@@ -4901,12 +5087,12 @@ function App() {
                   {modal === 'payroll' && <>
                     <Text style={styles.bodyText}>For {draft.name}. Amounts are monthly INR values.</Text>
                     {!isSuper && <View style={styles.notice}><Text style={styles.noticeTitle}>Super Admin review required</Text><Text style={styles.noticeText}>Your changes are submitted for approval. Payroll records and payment status remain unchanged until approved.</Text></View>}
-                    <Field label="Base salary" value={String(draft.base ?? '')} onChangeText={(value) => setDraft({ ...draft, base: value, extraLeaveDeduction: String(calculateExtraLeaveDeduction(value, draft.extraLeaves)) })} keyboardType="numeric" />
-                    <Field label="Overtime earnings" value={String(draft.overtime ?? '')} onChangeText={(value) => setDraft({ ...draft, overtime: value })} keyboardType="numeric" editable={false} />
-                    <Field label="ESI deduction" value={String(draft.esi ?? '')} onChangeText={(value) => setDraft({ ...draft, esi: value })} keyboardType="numeric" />
-                    <Field label="PF deduction" value={String(draft.pf ?? '')} onChangeText={(value) => setDraft({ ...draft, pf: value })} keyboardType="numeric" />
-                    <Field label="Extra leave days" value={String(draft.extraLeaves ?? '0')} onChangeText={(value) => setDraft({ ...draft, extraLeaves: value, extraLeaveDeduction: String(calculateExtraLeaveDeduction(draft.base, value)) })} keyboardType="numeric" />
-                    <Field label="Extra leave deduction" value={Number(draft.extraLeaves) > 0 ? String(draft.extraLeaveDeduction ?? '0') : '0'} onChangeText={(value) => setDraft({ ...draft, extraLeaveDeduction: Number(draft.extraLeaves) > 0 ? value : '0' })} keyboardType="numeric" />
+                    <Field label="Base salary" value={String(draft.base ?? '')} onChangeText={(value) => { const clean = value.replace(/\D/g, ''); setDraft({ ...draft, base: clean, extraLeaveDeduction: String(calculateExtraLeaveDeduction(clean, draft.extraLeaves)) }); }} keyboardType="numeric" error={draft.base !== undefined && !String(draft.base).trim() ? 'Enter a valid base salary (numbers only).' : ''} />
+                    <Field label="Overtime earnings" value={String(draft.overtime ?? '')} onChangeText={(value) => setDraft({ ...draft, overtime: value.replace(/\D/g, '') })} keyboardType="numeric" editable={false} />
+                    <Field label="ESI deduction" value={String(draft.esi ?? '')} onChangeText={(value) => setDraft({ ...draft, esi: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.esi !== undefined && !String(draft.esi).trim() ? 'Enter a valid ESI deduction (numbers only).' : ''} />
+                    <Field label="PF deduction" value={String(draft.pf ?? '')} onChangeText={(value) => setDraft({ ...draft, pf: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.pf !== undefined && !String(draft.pf).trim() ? 'Enter a valid PF deduction (numbers only).' : ''} />
+                    <Field label="Extra leave days" value={String(draft.extraLeaves ?? '0')} onChangeText={(value) => { const clean = value.replace(/\D/g, ''); setDraft({ ...draft, extraLeaves: clean, extraLeaveDeduction: String(calculateExtraLeaveDeduction(draft.base, clean)) }); }} keyboardType="numeric" />
+                    <Field label="Extra leave deduction" value={Number(draft.extraLeaves) > 0 ? String(draft.extraLeaveDeduction ?? '0') : '0'} onChangeText={(value) => setDraft({ ...draft, extraLeaveDeduction: Number(draft.extraLeaves) > 0 ? value.replace(/\D/g, '') : '0' })} keyboardType="numeric" />
                     {(isSuper || hasLoanAccess) && loanBalance(draft) > 0 && <View style={styles.loanSummary}>
                       <Text style={styles.fieldLabel}>Employee loan</Text>
                       <Text style={styles.bodyText}>Original loan: {money(draft.loanPrincipal)} · Remaining balance: {money(loanBalance(draft))}</Text>
@@ -4933,10 +5119,10 @@ function App() {
                     </View>
                   </>}
                   {modal === 'adminSalary' && <>
-                    <Field label="Monthly salary" value={String(draft.salaryText || '')} onChangeText={(value) => setDraft({ ...draft, salaryText: value })} keyboardType="numeric" />
+                    <Field label="Monthly salary" value={String(draft.salaryText || '')} onChangeText={(value) => setDraft({ ...draft, salaryText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salaryText !== undefined && !String(draft.salaryText).trim() ? 'Enter a valid monthly salary (numbers only).' : ''} />
                     <Field label="Overtime earnings (calculated automatically)" value={money(overtimeBonus(draft))} editable={false} />
-                    <Field label="ESI deduction" value={String(draft.esiText ?? '0')} onChangeText={(value) => setDraft({ ...draft, esiText: value })} keyboardType="numeric" />
-                    <Field label="PF deduction" value={String(draft.pfText ?? '0')} onChangeText={(value) => setDraft({ ...draft, pfText: value })} keyboardType="numeric" />
+                    <Field label="ESI deduction" value={String(draft.esiText ?? '0')} onChangeText={(value) => setDraft({ ...draft, esiText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.esiText !== undefined && !String(draft.esiText).trim() ? 'Enter a valid ESI deduction (numbers only).' : ''} />
+                    <Field label="PF deduction" value={String(draft.pfText ?? '0')} onChangeText={(value) => setDraft({ ...draft, pfText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.pfText !== undefined && !String(draft.pfText).trim() ? 'Enter a valid PF deduction (numbers only).' : ''} />
                     <Field label="Extra leave days (from admin attendance; Casual Leave excluded)" value={String(draft.extraLeaveText ?? '0')} editable={false} />
                     <Field label="Extra leave deduction" value={Number(draft.extraLeaveText) > 0 ? String(calculateExtraLeaveDeduction(draft.salaryText, draft.extraLeaveText)) : '0'} editable={false} />
                     {loanBalance(draft) > 0 && <View style={styles.loanSummary}>
