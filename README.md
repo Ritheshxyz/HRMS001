@@ -1,6 +1,6 @@
-# HRMS Organisation
+# Guptha Offset Printers
 
-An Expo / React Native HRMS prototype for browser, iOS, and Android. The interface uses an HRMS brand mark rather than a company logo.
+An Expo / React Native employee management app for Guptha Offset Printers, available for browser, iOS, and Android. The company logo is used throughout the interface.
 
 ## Run
 
@@ -41,4 +41,4 @@ Only the Super Admin can record loans issued in person to employees or admins, e
 
 ## Prototype boundary
 
-This is a client-side demonstration with seed data. Browser workspace changes are saved in local storage on that browser; native-app data is in memory and is lost when the app restarts. Data is not shared across devices. Employee Excel import and export are currently available in the web app. NEFT and UPI transfers are not initiated; the app records details after the Super Admin completes the transfer externally. The app has no backend, secure credential delivery, or server-enforced authorization; demo credentials are visible in this source. Do not use it with real employee or payroll information. A production HRMS needs secured backend storage, server-side role and team authorization, encrypted credentials, and payroll rules configured for the organisation.
+This is a client-side demonstration with seed data. Browser workspace changes are saved in local storage on that browser; native-app data is in memory and is lost when the app restarts. Data is not shared across devices. Employee Excel import and export are currently available in the web app. NEFT and UPI transfers are not initiated; the app records details after the Super Admin completes the transfer externally. The app has no backend, secure credential delivery, or server-enforced authorization; demo credentials are visible in this source. Do not use it with real employee or payroll information. A production deployment needs secured backend storage, server-side role and team authorization, encrypted credentials, and payroll rules configured for the organisation.

@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -19,20 +20,23 @@ import { readSheet } from 'read-excel-file/universal';
 import writeXlsxFile from 'write-excel-file/universal';
 
 const COLORS = {
-  ink: '#172B4D',
+  ink: '#1F2937',
   muted: '#667085',
   line: '#E4E7EC',
   canvas: '#F6F8FB',
   white: '#FFFFFF',
-  blue: '#2563EB',
-  paleBlue: '#EFF6FF',
-  green: '#067647',
-  paleGreen: '#ECFDF3',
-  amber: '#B54708',
-  paleAmber: '#FFFAEB',
+  blue: '#0866B5',
+  paleBlue: '#EAF4FB',
+  yellow: '#F5E900',
+  paleYellow: '#FFFDE5',
+  green: '#59B52D',
+  greenText: '#376E1B',
+  paleGreen: '#F0F8EA',
+  amber: '#746D00',
+  paleAmber: '#FFFDE5',
   red: '#B42318',
   paleRed: '#FEF3F2',
-  navy: '#14233B',
+  navy: '#0866B5',
 };
 
 const MONTH = 'November 2026';
@@ -212,7 +216,7 @@ const loadWorkspaceData = () => {
     (workspace.holidays !== undefined &&
       !Array.isArray(workspace.holidays))
   ) {
-    throw new Error('Saved HRMS workspace data is invalid.');
+    throw new Error('Saved workspace data is invalid.');
   }
 
   // Run this cleanup only once in each browser.
@@ -386,6 +390,81 @@ const replaceAttendanceRecord = (history, record) => [
 ];
 const collapseSpaces = (value) => String(value || '').trim().replace(/\s+/g, ' ');
 const hasRepeatedConsecutiveLetters = (value) => /([A-Za-z])\1{3,}/i.test(String(value || ''));
+const sanitizeLettersAndSpacesInput = (value) => {
+  let sanitized = '';
+  for (const character of String(value || '').replace(/[^A-Za-z\s]/g, '')) {
+    if (/[A-Za-z]/.test(character) && /([A-Za-z])\1{3}$/i.test(sanitized + character)) continue;
+    sanitized += character;
+  }
+  return sanitized;
+};
+const sanitizePatternInput = (value, pattern) => {
+  let sanitized = '';
+  for (const character of String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '')) {
+    const expected = pattern[sanitized.length];
+    if (!expected) break;
+    if ((expected === 'L' && /^[A-Z]$/.test(character)) || (expected === 'D' && /^\d$/.test(character))) {
+      sanitized += character;
+    }
+  }
+  return sanitized;
+};
+const sanitizeIndianPhoneInput = (value) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits || !/^[6-9]/.test(digits)) return '';
+  return digits.slice(0, 10);
+};
+const sanitizePinCodeInput = (value) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits || !/^[1-9]/.test(digits)) return '';
+  return digits.slice(0, 6);
+};
+const sanitizeAadhaarInput = (value) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits || !/^[2-9]/.test(digits)) return '';
+  const candidate = digits.slice(0, 12);
+  return /^(\d)\1{11}$/.test(candidate) ? candidate.slice(0, -1) : candidate;
+};
+const sanitizeBankAccountNumberInput = (value) => {
+  let sanitized = '';
+  for (const digit of String(value || '').replace(/\D/g, '')) {
+    if (sanitized.length >= 18) break;
+    const candidate = sanitized + digit;
+    if (candidate.length >= 9 && /^(\d)\1+$/.test(candidate)) continue;
+    sanitized = candidate;
+  }
+  return sanitized;
+};
+const sanitizeTransactionReferenceInput = (value) => String(value || '').replace(/[^A-Z0-9-]/gi, '').slice(0, 30);
+const sanitizeEmailInput = (value, gmailOnly = false) => {
+  let sanitized = '';
+  let hasAt = false;
+  for (const character of String(value || '').toLowerCase()) {
+    if (character === '@') {
+      if (!hasAt) {
+        sanitized += character;
+        hasAt = true;
+      }
+      continue;
+    }
+    const allowed = hasAt ? /^[a-z0-9.-]$/ : /^[a-z0-9._+-]$/;
+    if (!allowed.test(character) || (character === '.' && sanitized.endsWith('.'))) continue;
+    sanitized += character;
+  }
+  if (gmailOnly) {
+    const gmailIndex = sanitized.indexOf('@gmail.com');
+    if (gmailIndex >= 0) sanitized = sanitized.slice(0, gmailIndex + 10);
+  }
+  return sanitized;
+};
+const sanitizeUpiIdInput = (value) => {
+  let sanitized = '';
+  for (const character of String(value || '').replace(/\s/g, '').toLowerCase()) {
+    if (!/^[\w.@-]$/.test(character) || (character === '@' && sanitized.includes('@'))) continue;
+    sanitized += character;
+  }
+  return sanitized;
+};
 const isValidPersonName = (value, minLength = 3) => {
   const trimmed = collapseSpaces(value);
   return trimmed.length >= minLength && /^[A-Za-z]+(?:\s+[A-Za-z]+)*$/.test(trimmed) && !hasRepeatedConsecutiveLetters(trimmed);
@@ -605,26 +684,25 @@ const buildAttendanceReportHtml = ({ employee, monthLabel, filename, rows, summa
   const rowHtml = rows.map((row) => `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(row.day)}</td><td>${escapeHtml(row.status)}</td><td>${escapeHtml(row.checkIn)}</td><td>${escapeHtml(row.checkOut)}</td><td>${escapeHtml(row.workingHours)}</td></tr>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"/><title>${escapeHtml(filename)}</title><style>
     @page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}
-    body{margin:0;color:#172B4D;font-family:Arial,Helvetica,sans-serif;font-size:10px}
-    header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #2563EB;padding:0 0 12px}
-    .brand{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:700}
-    .mark{display:flex;width:30px;height:30px;align-items:center;justify-content:center;border-radius:6px;background:#2563EB;color:#fff;font-size:16px}
-    .period{color:#475467;font-size:12px;font-weight:700}
+    body{margin:0;color:${COLORS.ink};font-family:Arial,Helvetica,sans-serif;font-size:10px}
+    header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid ${COLORS.blue};padding:0 0 12px}
+    .brand{display:flex;align-items:center;gap:9px;color:${COLORS.blue};font-size:16px;font-weight:700}
+    .period{color:${COLORS.muted};font-size:12px;font-weight:700}
     h1{font-size:19px;margin:17px 0 5px}
-    .meta{color:#667085;margin:0 0 14px}
+    .meta{color:${COLORS.muted};margin:0 0 14px}
     .summary{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 15px}
     .summary-item{min-width:80px;padding:7px 9px;border:1px solid #E4E7EC;border-radius:5px;background:#F8FAFC}
-    .summary-item span{display:block;color:#667085;font-size:8px;text-transform:uppercase}
+    .summary-item span{display:block;color:${COLORS.muted};font-size:8px;text-transform:uppercase}
     .summary-item strong{display:block;margin-top:3px;font-size:13px}
     table{width:100%;border-collapse:collapse;font-size:9px}
     thead{display:table-header-group}
-    th{background:#F2F4F7;color:#344054;text-align:left;font-size:8px;text-transform:uppercase;letter-spacing:.3px}
+    th{background:#F2F4F7;color:${COLORS.ink};text-align:left;font-size:8px;text-transform:uppercase;letter-spacing:.3px}
     th,td{padding:7px 8px;border:1px solid #E4E7EC}
     tr{break-inside:avoid}
-    footer{margin-top:12px;color:#667085;font-size:8px}
+    footer{margin-top:12px;color:${COLORS.muted};font-size:8px}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body>
-    <header><div class="brand"><div class="mark">H</div><div>HRMS Organisation</div></div><div class="period">${escapeHtml(monthLabel)}</div></header>
+    <header><div class="brand">Guptha Offset Printers</div><div class="period">${escapeHtml(monthLabel)}</div></header>
     <h1>Monthly attendance report</h1>
     <p class="meta"><strong>${escapeHtml(employee.name)}</strong> · Employee ID: ${escapeHtml(displayEmployeeId(employee))} · ${escapeHtml(employee.department || 'Department not recorded')} · ${escapeHtml(employee.title || 'Designation not recorded')}</p>
     <section class="summary">${summaryHtml}</section>
@@ -974,34 +1052,32 @@ const buildSalaryReceiptHtml = ({ period, recipientName, recipientSubtitle, paid
     @page{size:A4 portrait;margin:0}
     *{box-sizing:border-box}
     html,body{width:210mm;min-height:0;margin:0}
-    body{color:#16243a;font-family:Arial,Helvetica,sans-serif;font-size:9px;line-height:1.3}
-    .receipt{width:210mm;margin:0 auto;padding:10mm;background:#fff}
-    header{display:flex;justify-content:space-between;align-items:center;padding:7mm 9mm;background:#14233b;color:#fff}
-    .brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700}
-    .mark{display:flex;width:30px;height:30px;align-items:center;justify-content:center;border-radius:8px;background:#fff;color:#3765d8;font-weight:800;font-size:17px}
-    .brand small{display:block;color:#b9c7da;font-size:7px;letter-spacing:1px;margin-top:2px}
-    .status{border-radius:20px;padding:5px 10px;font-size:8px;font-weight:700;letter-spacing:.5px;background:${paid ? '#dff4e8' : '#fff1d8'};color:${paid ? '#13764f' : '#9a5d0b'}}
+    body{color:${COLORS.ink};font-family:Arial,Helvetica,sans-serif;font-size:9px;line-height:1.3}
+    .receipt{width:210mm;margin:0 auto;padding:10mm;background:${COLORS.white}}
+    header{display:flex;justify-content:space-between;align-items:center;padding:7mm 9mm;background:${COLORS.blue};color:${COLORS.white}}
+    .brand{display:flex;align-items:center;font-size:15px;font-weight:700}
+    .status{border-radius:20px;padding:5px 10px;font-size:8px;font-weight:700;letter-spacing:.5px;background:${paid ? COLORS.paleGreen : COLORS.paleYellow};color:${paid ? COLORS.greenText : COLORS.amber}}
     main{padding:8mm 9mm}
     .heading{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:10px}
-    .eyebrow{color:#3765d8;font-size:8px;font-weight:800;letter-spacing:1px}
-    h1{font-size:18px;line-height:1.2;margin:3px 0 0;color:#14233b}
+    .eyebrow{color:${COLORS.blue};font-size:8px;font-weight:800;letter-spacing:1px}
+    h1{font-size:18px;line-height:1.2;margin:3px 0 0;color:${COLORS.ink}}
     .recipient{padding:9px 11px;margin-bottom:12px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc}
-    .recipient strong{display:block;font-size:12px;color:#14233b}
-    .recipient span{display:block;color:#64748b;font-size:8px;margin-top:3px}
+    .recipient strong{display:block;font-size:12px;color:${COLORS.ink}}
+    .recipient span{display:block;color:${COLORS.muted};font-size:8px;margin-top:3px}
     .sections{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
     section{min-width:0;page-break-inside:avoid;break-inside:avoid}
     section.payment{grid-column:1/-1}
-    h2{font-size:10px;color:#14233b;margin:0 0 4px;padding-bottom:4px;border-bottom:1px solid #dce3ed}
+    h2{font-size:10px;color:${COLORS.ink};margin:0 0 4px;padding-bottom:4px;border-bottom:1px solid #dce3ed}
     table{width:100%;border-collapse:collapse}
     td{padding:4px 5px;border-bottom:1px solid #edf1f5;vertical-align:top}
-    td:first-child{width:65%;color:#52637c}
-    td:last-child{text-align:right;font-weight:600;color:#1c2b43;white-space:nowrap}
-    .amount{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;margin-top:12px;border-radius:7px;background:#edf3ff;border:1px solid #dce6ff}
-    .amount span{color:#52637c;font-size:8px;font-weight:800;letter-spacing:.7px}
-    .amount strong{color:#244fc1;font-size:20px}
+    td:first-child{width:65%;color:${COLORS.muted}}
+    td:last-child{text-align:right;font-weight:600;color:${COLORS.ink};white-space:nowrap}
+    .amount{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;margin-top:12px;border-radius:7px;background:${COLORS.paleBlue};border:1px solid #D4EAF8}
+    .amount span{color:${COLORS.muted};font-size:8px;font-weight:800;letter-spacing:.7px}
+    .amount strong{color:${COLORS.blue};font-size:20px}
     header,.amount,.status{print-color-adjust:exact;-webkit-print-color-adjust:exact}
     @media print{html,body{width:210mm} .receipt{margin:0}}
-  </style></head><body><div class="receipt"><header><div class="brand"><div class="mark">H</div><div>HRMS Organisation<small>PEOPLE OPERATIONS</small></div></div><div class="status">${paid ? 'PAID' : 'PAYMENT PENDING'}</div></header><main><div class="heading"><div><div class="eyebrow">PAYSLIP · ${escapeHtml(period)}</div><h1>${escapeHtml(paid ? 'Salary payment receipt' : 'Salary statement')}</h1></div></div><div class="recipient"><strong>${escapeHtml(recipientName)}</strong><span>${escapeHtml(recipientSubtitle)}</span></div><div class="sections">${sectionHtml}</div><div class="amount"><span>FINAL NET SALARY PAYOUT</span><strong>${escapeHtml(netPay)}</strong></div></main></div></body></html>`;
+  </style></head><body><div class="receipt"><header><div class="brand">Guptha Offset Printers</div><div class="status">${paid ? 'PAID' : 'PAYMENT PENDING'}</div></header><main><div class="heading"><div><div class="eyebrow">PAYSLIP · ${escapeHtml(period)}</div><h1>${escapeHtml(paid ? 'Salary payment receipt' : 'Salary statement')}</h1></div></div><div class="recipient"><strong>${escapeHtml(recipientName)}</strong><span>${escapeHtml(recipientSubtitle)}</span></div><div class="sections">${sectionHtml}</div><div class="amount"><span>FINAL NET SALARY PAYOUT</span><strong>${escapeHtml(netPay)}</strong></div></main></div></body></html>`;
 };
 const id = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const buildLoanSchedule = (amount, monthlyRepayment, startMonth) => {
@@ -1217,14 +1293,14 @@ function Field({ label, value, onChangeText, placeholder, secureTextEntry, keybo
       <View style={[trailingAction && styles.inputWithAction, leadingText && { flexDirection: 'row', alignItems: 'center' }]}>
         {leadingText ? (
           <View style={[styles.input, { width: 'auto', paddingHorizontal: 12, marginRight: 8, backgroundColor: '#F2F4F7', justifyContent: 'center' }]} pointerEvents="none">
-            <Text style={{ color: '#344054', fontWeight: '600' }}>{leadingText}</Text>
+            <Text style={{ color: COLORS.ink, fontWeight: '600' }}>{leadingText}</Text>
           </View>
         ) : null}
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder || label}
-          placeholderTextColor="#98A2B3"
+          placeholderTextColor={COLORS.muted}
           secureTextEntry={secureTextEntry}
           keyboardType={keyboardType}
           multiline={multiline}
@@ -1241,12 +1317,12 @@ function Field({ label, value, onChangeText, placeholder, secureTextEntry, keybo
             trailingAction && styles.inputWithActionField,
             !reduceMotion && Platform.OS === 'web' && styles.inputMotion,
             focused && editable && styles.inputFocused,
-            Boolean(error) && { borderColor: '#DC2626' },
+            Boolean(error) && { borderColor: COLORS.red },
           ]}
         />
         {trailingAction}
       </View>
-      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
+      {error ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -1408,7 +1484,7 @@ function DatePickerField({
           )}
         </View>
       )}
-      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
+      {error ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -1423,7 +1499,7 @@ function DobPickerField({ label, value, onChangeText, maxDate, error }) {
         maxDate={maxDate}
         calendarLabel="date of birth"
       />
-      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: -8, marginBottom: 8 }}>{error}</Text> : null}
+      {error ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: -8, marginBottom: 8 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -1587,7 +1663,7 @@ function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChan
             value={query}
             onChangeText={setQuery}
             placeholder={isEmployee ? 'Search by employee name or ID (e.g. EMP001)' : 'Search by admin name or ID'}
-            placeholderTextColor="#98A2B3"
+            placeholderTextColor={COLORS.muted}
             style={styles.inlineDropdownSearch}
           />
           <ScrollView style={styles.inlineDropdownList} nestedScrollEnabled showsVerticalScrollIndicator>
@@ -1624,7 +1700,7 @@ function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChan
           </ScrollView>
         </View>
       )}
-      {error ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
+      {error ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
@@ -1705,11 +1781,11 @@ function PaymentMethodFields({ method, details = {}, amount, onMethodChange, onD
             </View>
           ) : (
             <View style={styles.neftEditFields}>
-              <Field label="Account holder" value={details.accountHolder || ''} onChangeText={(value) => update('accountHolder', value)} />
-              <Field label="Bank name" value={details.bankName || ''} onChangeText={(value) => update('bankName', value)} />
-              <Field label="Account number" value={details.accountNumber || ''} onChangeText={(value) => update('accountNumber', value)} keyboardType="numeric" />
-              <Field label="IFSC code" value={details.ifsc || ''} onChangeText={(value) => update('ifsc', value.toUpperCase())} />
-              <Field label="Branch name" value={details.branchName || ''} onChangeText={(value) => update('branchName', value)} />
+              <Field label="Account holder" value={details.accountHolder || ''} onChangeText={(value) => update('accountHolder', sanitizeLettersAndSpacesInput(value))} />
+              <Field label="Bank name" value={details.bankName || ''} onChangeText={(value) => update('bankName', sanitizeLettersAndSpacesInput(value))} />
+              <Field label="Account number" value={details.accountNumber || ''} onChangeText={(value) => update('accountNumber', sanitizeBankAccountNumberInput(value))} keyboardType="numeric" />
+              <Field label="IFSC code" value={details.ifsc || ''} onChangeText={(value) => update('ifsc', sanitizePatternInput(value, 'LLLLDDDDDDD'))} />
+              <Field label="Branch name" value={details.branchName || ''} onChangeText={(value) => update('branchName', sanitizeLettersAndSpacesInput(value))} />
               {neftEditing && onBankDetailsUpdate && (
                 <View style={styles.rowActions}>
                   <Pressable onPress={handleSaveNeftEdit} style={[styles.button, styles.button_soft, styles.buttonSmall]}>
@@ -1724,15 +1800,15 @@ function PaymentMethodFields({ method, details = {}, amount, onMethodChange, onD
           )}
         </View>
         <View style={styles.neftUtrWrap}>
-          <Field label="UTR / transaction reference" value={details.transactionReference || ''} onChangeText={(value) => update('transactionReference', value)} />
+          <Field label="UTR / transaction reference" value={details.transactionReference || ''} onChangeText={(value) => update('transactionReference', sanitizeTransactionReferenceInput(value))} />
         </View>
       </>}
       {method === 'UPI' && <>
         <Text style={styles.bodyText}>Complete the UPI transfer outside this demo, then record its transaction reference.</Text>
         <Text style={styles.fieldLabel}>UPI app</Text>
         <View style={styles.choiceRow}>{['Google Pay', 'PhonePe', 'Paytm', 'BHIM', 'Other'].map((provider) => <Pressable key={provider} onPress={() => update('upiProvider', provider)} style={[styles.choice, details.upiProvider === provider && styles.choiceActive]}><Text style={[styles.choiceText, details.upiProvider === provider && styles.choiceTextActive]}>{provider}</Text></Pressable>)}</View>
-        <Field label="Beneficiary UPI ID" value={details.upiId || ''} onChangeText={(value) => update('upiId', value)} keyboardType="email-address" placeholder="name@bank" />
-        <Field label="UPI transaction reference" value={details.transactionReference || ''} onChangeText={(value) => update('transactionReference', value)} />
+        <Field label="Beneficiary UPI ID" value={details.upiId || ''} onChangeText={(value) => update('upiId', sanitizeUpiIdInput(value))} keyboardType="email-address" placeholder="name@bank" />
+        <Field label="UPI transaction reference" value={details.transactionReference || ''} onChangeText={(value) => update('transactionReference', sanitizeTransactionReferenceInput(value))} />
       </>}
       {method === 'Cash' && <>
         <Text style={styles.bodyText}>Record the cash handover manually. Mark as paid after handing over the amount.</Text>
@@ -1773,9 +1849,9 @@ function Metric({ label, value, detail, tone = 'blue' }) {
       ]}
     >
       <View style={[styles.metricMark, styles[`mark_${tone}`]]} />
-      <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{value}</Text>
-      <Text style={styles.metricDetail}>{detail}</Text>
+      <Text style={[styles.metricLabel, styles[`metricLabel_${tone}`]]}>{label}</Text>
+      <Text style={[styles.metricValue, styles[`metricValue_${tone}`]]}>{value}</Text>
+      <Text style={[styles.metricDetail, styles[`metricDetail_${tone}`]]}>{detail}</Text>
     </View>
   );
 }
@@ -2148,11 +2224,11 @@ function App() {
     }
     const updatedBankDetails = {
       ...(person.bankDetails || {}),
-      accountHolderName: bankDetails.accountHolderName.trim(),
-      bankName: bankDetails.bankName.trim(),
+      accountHolderName: collapseSpaces(bankDetails.accountHolderName),
+      bankName: collapseSpaces(bankDetails.bankName),
       accountNumber: bankDetails.accountNumber.trim(),
       ifscCode: bankDetails.ifscCode.trim().toUpperCase(),
-      branchName: bankDetails.branchName.trim(),
+      branchName: collapseSpaces(bankDetails.branchName),
     };
     if (personType === 'employee') updateEmployee(person.id, { bankDetails: updatedBankDetails });
     else updateAdmin(person.id, { bankDetails: updatedBankDetails });
@@ -3881,7 +3957,7 @@ function App() {
           `Total Net Payroll (${payrollMonth}): ${pdfMoney(totalNetPayroll)}`,
         ];
         const pdfBytes = buildPayrollReportPdfBytes({
-          orgName: 'HRMS Organisation',
+          orgName: 'Guptha Offset Printers',
           title: reportTitle,
           metaLines,
           columns,
@@ -3905,7 +3981,7 @@ function App() {
         const adminLine = isSuper
           ? `Super Admin: ${escapeHtml(user?.name || 'Super Admin')}`
           : `Admin: ${escapeHtml(ownAdmin?.name || user?.name || 'Admin')} (Admin ID: ${escapeHtml(ownAdmin?.id || user?.adminId || '—')})`;
-        const html = `<html><head><style>@page{size:landscape;margin:14mm}body{font-family:Arial,sans-serif;color:#16243A;padding:16px}h1{margin:0;color:#2563EB;font-size:18px}h2{margin:6px 0 8px;font-size:15px}p.meta{margin:2px 0;font-size:11px;color:#475467}table{width:100%;border-collapse:collapse;font-size:11px;margin-top:12px}th,td{text-align:left;padding:7px;border:1px solid #D0D5DD}th{background:#F2F4F7}.summary{margin-top:14px;padding:10px 12px;background:#EFF6FF;border:1px solid #BFDBFE;font-size:12px}</style></head><body><h1>HRMS Organisation</h1><h2>${escapeHtml(reportTitle)}</h2><p class="meta">${adminLine} · Payroll Month: ${escapeHtml(payrollMonth)} · Generated: ${escapeHtml(generatedOn)}</p><table><thead><tr><th>Employee Name</th><th>Employee ID</th><th>Department</th><th>Job Title</th><th>Basic Salary</th><th>OT Earnings</th><th>PF</th><th>ESI</th><th>Other Deductions</th><th>Loan Deduction</th><th>Net Salary</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table><div class="summary"><strong>Total Employees:</strong> ${reportEmployees.length} · <strong>Paid:</strong> ${paidCount} · <strong>Pending:</strong> ${pendingCount} · <strong>Total Net Payroll:</strong> ${money(totalNetPayroll)}</div></body></html>`;
+        const html = `<html><head><style>@page{size:landscape;margin:14mm}body{font-family:Arial,sans-serif;color:#1F2937;padding:16px}h1{margin:0;color:#0866B5;font-size:18px}h2{margin:6px 0 8px;font-size:15px}p.meta{margin:2px 0;font-size:11px;color:#667085}table{width:100%;border-collapse:collapse;font-size:11px;margin-top:12px}th,td{text-align:left;padding:7px;border:1px solid #D0D5DD}th{background:#F2F4F7;color:#1F2937}.summary{margin-top:14px;padding:10px 12px;background:#EAF4FB;border:1px solid #D4EAF8;font-size:12px}</style></head><body><h1>Guptha Offset Printers</h1><h2>${escapeHtml(reportTitle)}</h2><p class="meta">${adminLine} · Payroll Month: ${escapeHtml(payrollMonth)} · Generated: ${escapeHtml(generatedOn)}</p><table><thead><tr><th>Employee Name</th><th>Employee ID</th><th>Department</th><th>Job Title</th><th>Basic Salary</th><th>OT Earnings</th><th>PF</th><th>ESI</th><th>Other Deductions</th><th>Loan Deduction</th><th>Net Salary</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table><div class="summary"><strong>Total Employees:</strong> ${reportEmployees.length} · <strong>Paid:</strong> ${paidCount} · <strong>Pending:</strong> ${pendingCount} · <strong>Total Net Payroll:</strong> ${money(totalNetPayroll)}</div></body></html>`;
         const file = await Print.printToFileAsync({ html });
         if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: reportTitle });
         else notify(`Payroll report saved to ${file.uri}`);
@@ -3927,8 +4003,12 @@ function App() {
                 <View style={styles.loginShowcaseOrbLarge} />
                 <View style={styles.loginShowcaseOrbSmall} />
                 <View style={styles.loginBrandRow}>
-                  <View style={styles.loginBrandMark}><Text style={styles.loginBrandMarkText}>H</Text></View>
-                  <View><Text style={styles.loginBrandTitle}>HRMS</Text><Text style={styles.loginBrandSub}>PEOPLE OPERATIONS</Text></View>
+                  <Image
+                    source={require('./assets/guptha-offset-printers-logo.png')}
+                    style={[styles.loginBrandLogo, !wide && styles.loginBrandLogoCompact]}
+                    resizeMode="contain"
+                    accessibilityLabel="Guptha Offset Printers logo"
+                  />
                 </View>
                 {wide ? <View style={styles.loginShowcaseCopyBlock}>
                   <Text style={styles.loginShowcaseEyebrow}>PEOPLE-FIRST OPERATIONS</Text>
@@ -3942,9 +4022,9 @@ function App() {
               </View>
               <View style={[styles.loginCard, wide && styles.loginCardWide]}>
                 <Text style={styles.loginEyebrow}>WORKSPACE ACCESS</Text>
-                <Text style={styles.loginTitle}>Sign in to HRMS</Text>
+                <Text style={styles.loginTitle}>Sign in to Guptha Offset Printers</Text>
                 <Text style={styles.loginLead}>Use your Super Admin or Admin credentials.</Text>
-                <Field label="Work email" value={email} onChangeText={setEmail} placeholder="you@company.com" keyboardType="email-address" />
+                <Field label="Work email" value={email} onChangeText={(value) => setEmail(sanitizeEmailInput(value))} placeholder="you@company.com" keyboardType="email-address" />
                 <Field
                   label="Password"
                   value={password}
@@ -4331,7 +4411,7 @@ function App() {
       ].map(([status, label]) => <Pressable key={status} onPress={() => setEmployeeStatusFilter(status)} style={[styles.choice, employeeStatusFilter === status && styles.choiceActive]}>
         <Text style={[styles.choiceText, employeeStatusFilter === status && styles.choiceTextActive]}>{label} ({employees.filter((employee) => accountStatus(employee) === status).length})</Text>
       </Pressable>)}</View>}
-      {isSuper && <TextInput value={filter} onChangeText={setFilter} placeholder="Search employees by name, email or department" placeholderTextColor="#A0AABC" style={styles.searchInput} />}
+      {isSuper && <TextInput value={filter} onChangeText={setFilter} placeholder="Search employees by name, email or department" placeholderTextColor={COLORS.muted} style={styles.searchInput} />}
       <View style={styles.metrics}>
         <Metric label="ASSIGNED TEAM" value={visibleEmployees.length} detail={isSuper ? 'across all admin groups' : 'assigned employees'} />
         <Metric label="PRESENT" value={visibleEmployees.filter((employee) => employee.attendance === 'Present').length} detail={attendanceDateLabel} tone="green" />
@@ -4699,9 +4779,9 @@ function App() {
         <Field
           label="Holiday name *"
           value={holidayDraft.name}
-          onChangeText={(value) => setHolidayDraft({ ...holidayDraft, name: value.replace(/[^A-Za-z\s]/g, '') })}
+          onChangeText={(value) => setHolidayDraft({ ...holidayDraft, name: sanitizeLettersAndSpacesInput(value) })}
           placeholder="Holiday name"
-          error={holidayDraft.name !== undefined && holidayDraft.name !== '' && !isValidPersonName(holidayDraft.name, 2) ? 'Holiday name must be at least 2 characters (letters and spaces only).' : ''}
+          error={holidayDraft.name !== undefined && holidayDraft.name !== '' && !isValidPersonName(holidayDraft.name, 2) ? 'Holiday name must be at least 2 characters, use letters and spaces only, and have no more than 3 identical consecutive letters.' : ''}
         />
         <Text style={styles.fieldLabel}>Holiday category *</Text>
         <View style={styles.choiceRow}>{HOLIDAY_CATEGORIES.map((category) => <Pressable key={category} onPress={() => setHolidayDraft({ ...holidayDraft, category })} style={[styles.choice, holidayDraft.category === category && styles.choiceActive]}><Text style={[styles.choiceText, holidayDraft.category === category && styles.choiceTextActive]}>{category}</Text></Pressable>)}</View>
@@ -4872,20 +4952,15 @@ function App() {
     return (
       <>
         <Text style={[styles.cardTitle, { marginBottom: 10 }]}>Personal Information</Text>
-        <Field label="Name *" value={draft.name || ''} onChangeText={(value) => setDraft({ ...draft, name: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="Full name" error={nameError} />
+        <Field label="Name *" value={draft.name || ''} onChangeText={(value) => setDraft({ ...draft, name: sanitizeLettersAndSpacesInput(value) })} placeholder="Full name" error={nameError} />
         <DobPickerField label="Date of birth *" value={draft.dob || ''} onChangeText={(value) => setDraft({ ...draft, dob: value })} maxDate={maxDobDate} error={dobError} />
         <Text style={styles.fieldLabel}>Gender *</Text>
         <View style={styles.choiceRow}>{['Male', 'Female', 'Other'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, gender: option })} style={[styles.choice, draft.gender === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.gender === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
-        <Field label="Contact number *" leadingText="+91" value={draft.phone || ''} onChangeText={(value) => setDraft({ ...draft, phone: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={phoneError} />
+        <Field label="Contact number *" leadingText="+91" value={draft.phone || ''} onChangeText={(value) => setDraft({ ...draft, phone: sanitizeIndianPhoneInput(value) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={phoneError} />
         <Field
           label={`${emailLabel} *`}
           value={draft.email || ''}
-          onChangeText={(value) => {
-            const noSpaces = value.replace(/\s+/g, '');
-            const gmailIdx = noSpaces.toLowerCase().indexOf('@gmail.com');
-            const finalEmail = gmailIdx >= 0 ? noSpaces.slice(0, gmailIdx + 10) : noSpaces;
-            setDraft({ ...draft, email: finalEmail });
-          }}
+          onChangeText={(value) => setDraft({ ...draft, email: sanitizeEmailInput(value, true) })}
           keyboardType="email-address"
           placeholder="name@gmail.com"
           editable={emailEditable}
@@ -4894,13 +4969,13 @@ function App() {
         {!emailEditable && <Text style={styles.caption}>Only the Super Admin can change an employee email address.</Text>}
         {extraFields}
         <Field label="Area / Street *" value={draft.addressArea || ''} onChangeText={(value) => setDraft({ ...draft, addressArea: value.replace(/[^A-Za-z0-9\s#-]/g, '') })} placeholder="House/Flat #, Street, Area" error={areaError} />
-        <Field label="City *" value={draft.addressCity || ''} onChangeText={(value) => setDraft({ ...draft, addressCity: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="City" error={cityError} />
-        <Field label="State *" value={draft.addressState ?? 'Karnataka'} onChangeText={(value) => setDraft({ ...draft, addressState: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="Karnataka" error={stateError} />
-        <Field label="Country *" value={draft.addressCountry ?? 'India'} onChangeText={(value) => setDraft({ ...draft, addressCountry: value.replace(/[^A-Za-z\s]/g, '') })} placeholder="India" error={countryError} />
-        <Field label="PIN code *" value={draft.pinCode || ''} onChangeText={(value) => setDraft({ ...draft, pinCode: value.replace(/\D/g, '').slice(0, 6) })} keyboardType="numeric" placeholder="6-digit PIN code" error={pinError} />
-        <Field label="Emergency contact *" leadingText="+91" value={draft.emergencyContact || ''} onChangeText={(value) => setDraft({ ...draft, emergencyContact: value.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={emergencyError} />
-        <Field label="Aadhaar number *" value={draft.aadhaarNumber || ''} onChangeText={(value) => setDraft({ ...draft, aadhaarNumber: value.replace(/\D/g, '').slice(0, 12) })} keyboardType="numeric" placeholder="12-digit Aadhaar number" error={aadhaarError} />
-        <Field label="PAN number *" value={draft.panNumber || ''} onChangeText={(value) => setDraft({ ...draft, panNumber: value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) })} placeholder="e.g. ABCDE1234F" error={panError} />
+        <Field label="City *" value={draft.addressCity || ''} onChangeText={(value) => setDraft({ ...draft, addressCity: sanitizeLettersAndSpacesInput(value) })} placeholder="City" error={cityError} />
+        <Field label="State *" value={draft.addressState ?? 'Karnataka'} onChangeText={(value) => setDraft({ ...draft, addressState: sanitizeLettersAndSpacesInput(value) })} placeholder="Karnataka" error={stateError} />
+        <Field label="Country *" value={draft.addressCountry ?? 'India'} onChangeText={(value) => setDraft({ ...draft, addressCountry: sanitizeLettersAndSpacesInput(value) })} placeholder="India" error={countryError} />
+        <Field label="PIN code *" value={draft.pinCode || ''} onChangeText={(value) => setDraft({ ...draft, pinCode: sanitizePinCodeInput(value) })} keyboardType="numeric" placeholder="6-digit PIN code" error={pinError} />
+        <Field label="Emergency contact *" leadingText="+91" value={draft.emergencyContact || ''} onChangeText={(value) => setDraft({ ...draft, emergencyContact: sanitizeIndianPhoneInput(value) })} keyboardType="phone-pad" placeholder="10-digit mobile number" error={emergencyError} />
+        <Field label="Aadhaar number *" value={draft.aadhaarNumber || ''} onChangeText={(value) => setDraft({ ...draft, aadhaarNumber: sanitizeAadhaarInput(value) })} keyboardType="numeric" placeholder="12-digit Aadhaar number" error={aadhaarError} />
+        <Field label="PAN number *" value={draft.panNumber || ''} onChangeText={(value) => setDraft({ ...draft, panNumber: sanitizePatternInput(value, 'LLLLLDDDDL') })} placeholder="e.g. ABCDE1234F" error={panError} />
       </>
     );
   };
@@ -4926,11 +5001,11 @@ function App() {
     return (
       <>
         <Text style={[styles.cardTitle, { marginTop: 8, marginBottom: 10 }]}>Bank Information</Text>
-        <Field label="Account holder name *" value={draft.bankAccountHolder || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountHolder: value.replace(/[^A-Za-z\s]/g, '') })} error={holderError} />
-        <Field label="Bank name *" value={draft.bankName || ''} onChangeText={(value) => setDraft({ ...draft, bankName: value.replace(/[^A-Za-z\s]/g, '') })} error={bankError} />
-        <Field label="Account number *" value={draft.bankAccountNumber || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountNumber: value.replace(/\D/g, '').slice(0, 18) })} keyboardType="numeric" placeholder="9 to 18 digits" error={accountError} />
-        <Field label="IFSC code *" value={draft.bankIfscCode || ''} onChangeText={(value) => setDraft({ ...draft, bankIfscCode: value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })} placeholder="e.g. SBIN0001234" error={ifscError} />
-        <Field label="Branch name *" value={draft.bankBranchName || ''} onChangeText={(value) => setDraft({ ...draft, bankBranchName: value.replace(/[^A-Za-z\s]/g, '') })} error={branchError} />
+        <Field label="Account holder name *" value={draft.bankAccountHolder || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountHolder: sanitizeLettersAndSpacesInput(value) })} error={holderError} />
+        <Field label="Bank name *" value={draft.bankName || ''} onChangeText={(value) => setDraft({ ...draft, bankName: sanitizeLettersAndSpacesInput(value) })} error={bankError} />
+        <Field label="Account number *" value={draft.bankAccountNumber || ''} onChangeText={(value) => setDraft({ ...draft, bankAccountNumber: sanitizeBankAccountNumberInput(value) })} keyboardType="numeric" placeholder="9 to 18 digits" error={accountError} />
+        <Field label="IFSC code *" value={draft.bankIfscCode || ''} onChangeText={(value) => setDraft({ ...draft, bankIfscCode: sanitizePatternInput(value, 'LLLLDDDDDDD') })} placeholder="e.g. SBIN0001234" error={ifscError} />
+        <Field label="Branch name *" value={draft.bankBranchName || ''} onChangeText={(value) => setDraft({ ...draft, bankBranchName: sanitizeLettersAndSpacesInput(value) })} error={branchError} />
         <Text style={styles.fieldLabel}>Account type *</Text>
         <View style={styles.choiceRow}>{['Savings', 'Current'].map((option) => <Pressable key={option} onPress={() => setDraft({ ...draft, bankAccountType: option })} style={[styles.choice, draft.bankAccountType === option && styles.choiceActive]}><Text style={[styles.choiceText, draft.bankAccountType === option && styles.choiceTextActive]}>{option}</Text></Pressable>)}</View>
       </>
@@ -4947,7 +5022,7 @@ function App() {
       <View style={styles.app}>
         <StatusBar barStyle="dark-content" />
         {wide && <View style={styles.sidebar}>
-          <View style={styles.brandRow}><View style={styles.sidebarBrandMark}><Text style={styles.sidebarBrandMarkText}>H</Text></View><View><Text style={styles.sidebarBrandName}>HRMS</Text><Text style={styles.sidebarBrandSub}>PEOPLE OPERATIONS</Text></View></View>
+          <View style={styles.brandRow}><Image source={require('./assets/guptha-offset-printers-logo.png')} style={styles.sidebarBrandLogo} resizeMode="contain" accessibilityLabel="Guptha Offset Printers logo" /></View>
           <Text style={styles.navLabel}>WORKSPACE</Text>
           {tabs.map((item) => <Pressable
             key={item}
@@ -4957,22 +5032,22 @@ function App() {
             style={[
               styles.navItem,
               Platform.OS === 'web' && !reduceMotion && styles.motionTransition,
-              tab === item && styles.navItemActive,
               hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.navItemHover,
+              tab === item && styles.navItemActive,
             ]}
           ><Text style={[styles.navIcon, tab === item && styles.navIconActive]}>{({ Dashboard: '◫', Overview: '◫', Admins: '♙', 'Admin payroll': '$', Employees: '♧', 'My team': '♧', 'Attendance Management': '♧', 'Team payroll': '$', 'Payroll Management': '$', Payroll: '$', Loans: '↗', 'Loan Management': '↗', 'Holiday Management': '▦', 'Holiday calendar': '▦' })[item]}</Text><Text style={[styles.navText, tab === item && styles.navTextActive]}>{item}</Text></Pressable>)}
           <View style={styles.sidebarFoot}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={{ flex: 1 }}><Text style={[styles.signedName, styles.sidebarSignedName]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View><Pressable onPress={() => setUser(null)}><Text style={styles.signOut}>↗</Text></Pressable></View>
         </View>}
         <View style={styles.main}>
           <View style={[styles.topbar, !wide && styles.topbarCompact]}>
-            {!wide && <View style={styles.brandRow}><Text style={styles.brandName}>HRMS</Text></View>}
+            {!wide && <View style={styles.brandRow}><Image source={require('./assets/guptha-offset-printers-logo.png')} style={styles.compactBrandLogo} resizeMode="contain" accessibilityLabel="Guptha Offset Printers logo" /></View>}
             <View style={{ flex: 1 }} />
             <Text style={[styles.topbarDate, !wide && styles.topbarCompactDate]}>{liveDateLabel}</Text>
             <View style={styles.topbarDivider} />
             <View style={[styles.userChip, !wide && styles.userChipCompact]}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={!wide && styles.topbarUserDetailsCompact}><Text numberOfLines={1} style={[styles.signedName, !wide && styles.signedNameCompact]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View></View>
             <Pressable style={[styles.logoutButton, !wide && styles.logoutButtonCompact]} onPress={() => setUser(null)}><Text style={styles.logoutText}>Sign out</Text></Pressable>
           </View>
-          {!wide && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mobileNav}>{tabs.map((item) => <Pressable key={item} onPress={() => setTab(item)} onHoverIn={() => setHoveredTab(item)} onHoverOut={() => setHoveredTab(null)} style={[styles.mobileNavItem, Platform.OS === 'web' && !reduceMotion && styles.motionTransition, tab === item && styles.mobileNavActive, hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.mobileNavHover]}><Text style={[styles.mobileNavText, tab === item && styles.mobileNavTextActive]}>{item}</Text></Pressable>)}</ScrollView>}
+          {!wide && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mobileNav}>{tabs.map((item) => <Pressable key={item} onPress={() => setTab(item)} onHoverIn={() => setHoveredTab(item)} onHoverOut={() => setHoveredTab(null)} style={[styles.mobileNavItem, Platform.OS === 'web' && !reduceMotion && styles.motionTransition, hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.mobileNavHover, tab === item && styles.mobileNavActive]}><Text style={[styles.mobileNavText, tab === item && styles.mobileNavTextActive]}>{item}</Text></Pressable>)}</ScrollView>}
           <ScrollView ref={contentScrollRef} style={styles.contentScroll} contentContainerStyle={[styles.content, !wide && styles.contentCompact]}>
             <View style={styles.pageHeading}><Text style={styles.pageKicker}>{isSuper ? 'SUPER ADMIN CONSOLE' : 'ADMIN WORKSPACE'}</Text><Text style={styles.pageTitle}>{tab}</Text></View>
             {content}
@@ -5067,7 +5142,7 @@ function App() {
                     <Field
                       label="New department name *"
                       value={draft.newDepartment || ''}
-                      onChangeText={(value) => setDraft({ ...draft, newDepartment: value.replace(/[^A-Za-z\s]/g, '') })}
+                      onChangeText={(value) => setDraft({ ...draft, newDepartment: sanitizeLettersAndSpacesInput(value) })}
                       placeholder="e.g. Human Resources"
                       error={(() => {
                         const val = collapseSpaces(draft.newDepartment || '');
@@ -5093,7 +5168,7 @@ function App() {
                         <View key={dept} style={[styles.checkRow, { justifyContent: 'space-between' }]}>
                           <Text style={styles.checkLabel}>{dept}</Text>
                           <Pressable onPress={() => setDepartments((current) => current.filter((d) => d !== dept))}>
-                            <Text style={{ color: '#DC2626', fontWeight: '600' }}>Remove</Text>
+                            <Text style={{ color: COLORS.red, fontWeight: '600' }}>Remove</Text>
                           </Pressable>
                         </View>
                       ))}
@@ -5152,7 +5227,7 @@ function App() {
                     <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !collapseSpaces(draft.title) ? 'Job title is required.' : ''} />
                     <Field label="Monthly salary *" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salary !== undefined && !(Number(draft.salary) > 0) ? 'Monthly salary must be greater than 0.' : ''} />
                     {renderAdminPermissionFields()}
-                    {!adminPermissions({ modulePermissions: draft.modulePermissions }).length ? <Text style={{ color: '#DC2626', fontSize: 12, marginTop: -4, marginBottom: 8 }}>Select at least one module permission.</Text> : null}
+                    {!adminPermissions({ modulePermissions: draft.modulePermissions }).length ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: -4, marginBottom: 8 }}>Select at least one module permission.</Text> : null}
                     {renderBankInfoFields()}
                     <Button title="Create admin account" onPress={saveNewAdmin} />
                   </>}
@@ -5376,30 +5451,26 @@ const styles = StyleSheet.create({
   loginShowcase: { minHeight: 205, padding: 24, backgroundColor: COLORS.navy, justifyContent: 'space-between', position: 'relative', overflow: 'hidden' },
   loginShowcaseWide: { flex: 0.92, minHeight: 570, padding: 46 },
   loginBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 11, zIndex: 1 },
-  loginBrandMark: { width: 38, height: 38, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  loginBrandMarkText: { color: COLORS.blue, fontSize: 22, fontWeight: '900' },
-  loginBrandTitle: { color: COLORS.white, fontSize: 18, fontWeight: '900', letterSpacing: -0.5 },
-  loginBrandSub: { color: '#D6D1FF', fontSize: 8, fontWeight: '700', letterSpacing: 1.3, marginTop: 2 },
+  loginBrandLogo: { width: 250, height: 167 },
+  loginBrandLogoCompact: { width: 170, height: 113 },
   loginShowcaseCopyBlock: { maxWidth: 390, zIndex: 1 },
-  loginShowcaseEyebrow: { color: '#D6D1FF', fontSize: 9, fontWeight: '800', letterSpacing: 1.4, marginBottom: 13 },
+  loginShowcaseEyebrow: { color: '#F5E900', fontSize: 9, fontWeight: '800', letterSpacing: 1.4, marginBottom: 13 },
   loginShowcaseTitle: { color: COLORS.white, fontSize: 36, lineHeight: 43, fontWeight: '800', letterSpacing: -1 },
   loginShowcaseTitleCompact: { color: COLORS.white, fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
-  loginShowcaseCopy: { color: '#EFEEFF', fontSize: 13, lineHeight: 20, marginTop: 11, maxWidth: 330 },
+  loginShowcaseCopy: { color: '#FFFFFF', fontSize: 13, lineHeight: 20, marginTop: 11, maxWidth: 330 },
   loginShowcaseFoot: { flexDirection: 'row', alignItems: 'center', gap: 8, zIndex: 1 },
-  loginShowcaseDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#61E2C3' },
-  loginShowcaseFootText: { color: '#EFEEFF', fontSize: 10, fontWeight: '600' },
-  loginShowcaseOrbLarge: { position: 'absolute', width: 250, height: 250, borderRadius: 125, borderWidth: 1, borderColor: 'rgba(189,182,255,0.36)', right: -80, top: -70 },
-  loginShowcaseOrbSmall: { position: 'absolute', width: 165, height: 165, borderRadius: 83, backgroundColor: 'rgba(47,218,191,0.22)', right: -50, bottom: -75 },
+  loginShowcaseDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#59B52D' },
+  loginShowcaseFootText: { color: '#FFFFFF', fontSize: 10, fontWeight: '600' },
+  loginShowcaseOrbLarge: { position: 'absolute', width: 250, height: 250, borderRadius: 125, borderWidth: 1, borderColor: 'rgba(245,233,0,0.24)', right: -80, top: -70 },
+  loginShowcaseOrbSmall: { position: 'absolute', width: 165, height: 165, borderRadius: 83, backgroundColor: 'rgba(89,181,45,0.22)', right: -50, bottom: -75 },
   loginCard: { width: '100%', padding: 30, backgroundColor: COLORS.white },
   loginCardWide: { flex: 1, padding: 48, justifyContent: 'center' },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandName: { color: COLORS.ink, fontSize: 17, fontWeight: '800', letterSpacing: -0.5 },
-  brandSub: { color: COLORS.muted, fontSize: 8, fontWeight: '700', letterSpacing: 1.3, marginTop: 1 },
   loginEyebrow: { color: COLORS.blue, fontSize: 9, fontWeight: '800', letterSpacing: 1.2 },
   loginTitle: { color: COLORS.ink, fontSize: 31, fontWeight: '800', marginTop: 10, letterSpacing: -0.9 },
   loginLead: { color: COLORS.muted, fontSize: 14, marginTop: 8, marginBottom: 22 },
   field: { marginBottom: 14 },
-  fieldLabel: { color: '#41496E', fontWeight: '700', fontSize: 12, marginBottom: 7 },
+  fieldLabel: { color: COLORS.ink, fontWeight: '700', fontSize: 12, marginBottom: 7 },
   input: { height: 46, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, paddingHorizontal: 13, color: COLORS.ink, fontSize: 14, backgroundColor: COLORS.white },
   inputMotion: { transitionProperty: 'border-color, box-shadow', transitionDuration: '150ms', transitionTimingFunction: 'ease-out' },
   inputFocused: { borderColor: COLORS.blue, shadowColor: COLORS.blue, shadowOpacity: 0.12, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } },
@@ -5413,7 +5484,7 @@ const styles = StyleSheet.create({
   buttonSmall: { minHeight: 34, paddingHorizontal: 12, marginTop: 0, marginRight: 7 },
   button_primary: { backgroundColor: COLORS.blue, shadowColor: COLORS.blue, shadowOpacity: 0.16, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   button_soft: { backgroundColor: COLORS.paleBlue },
-  button_outline: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line },
+  button_outline: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.blue },
   button_danger: { backgroundColor: COLORS.paleRed },
   buttonDisabled: { opacity: 0.5 },
   buttonHover: { opacity: 0.94, transform: [{ translateY: -1 }] },
@@ -5422,33 +5493,31 @@ const styles = StyleSheet.create({
   buttonTextSmall: { fontSize: 11 },
   buttonText_primary: { color: COLORS.white },
   buttonText_soft: { color: COLORS.blue },
-  buttonText_outline: { color: '#536278' },
+  buttonText_outline: { color: COLORS.blue },
   buttonText_danger: { color: COLORS.red },
   loginError: { color: COLORS.red, fontSize: 12, marginBottom: 5, backgroundColor: COLORS.paleRed, padding: 10, borderRadius: 8 },
   loginSecurity: { color: COLORS.muted, fontSize: 11, lineHeight: 17, marginTop: 17, textAlign: 'center' },
-  prototypeNote: { color: '#8994A5', fontSize: 10, lineHeight: 15, marginTop: 14, textAlign: 'center' },
-  sidebar: { width: 248, backgroundColor: COLORS.navy, borderRightWidth: 1, borderRightColor: '#38317D', paddingHorizontal: 18, paddingTop: 25, paddingBottom: 18 },
-  sidebarBrandMark: { width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  sidebarBrandMarkText: { color: COLORS.blue, fontSize: 20, fontWeight: '900' },
-  sidebarBrandName: { color: COLORS.white, fontSize: 17, fontWeight: '800', letterSpacing: -0.5 },
-  sidebarBrandSub: { color: '#C4C8E8', fontSize: 8, fontWeight: '700', letterSpacing: 1.2, marginTop: 2 },
-  navLabel: { color: '#AEB4DE', letterSpacing: 1.3, fontSize: 9, fontWeight: '800', marginTop: 42, marginBottom: 13, paddingLeft: 10 },
+  prototypeNote: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 14, textAlign: 'center' },
+  sidebar: { width: 248, backgroundColor: COLORS.navy, borderRightWidth: 1, borderRightColor: '#3A85BE', paddingHorizontal: 18, paddingTop: 25, paddingBottom: 18 },
+  sidebarBrandLogo: { width: 190, height: 127 },
+  compactBrandLogo: { width: 70, height: 47 },
+  navLabel: { color: COLORS.white, letterSpacing: 1.3, fontSize: 9, fontWeight: '800', marginTop: 42, marginBottom: 13, paddingLeft: 10 },
   navItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 11, borderRadius: 9, marginBottom: 5 },
   navItemHover: { backgroundColor: 'rgba(255,255,255,0.09)', transform: [{ translateX: 2 }] },
-  navItemActive: { backgroundColor: '#1D4ED8' },
-  navIcon: { fontSize: 15, width: 25, color: '#B5BBDF', fontWeight: '700' },
-  navIconActive: { color: '#B6B9FF' },
-  navText: { fontSize: 13, color: '#E0E2F3', fontWeight: '600' },
-  navTextActive: { color: COLORS.white, fontWeight: '700' },
-  sidebarFoot: { marginTop: 'auto', borderTopWidth: 1, borderTopColor: '#424879', paddingTop: 17, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  signedAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#EAF0FF', alignItems: 'center', justifyContent: 'center' },
+  navItemActive: { backgroundColor: COLORS.yellow },
+  navIcon: { fontSize: 15, width: 25, color: COLORS.white, fontWeight: '700' },
+  navIconActive: { color: COLORS.ink },
+  navText: { fontSize: 13, color: COLORS.white, fontWeight: '600' },
+  navTextActive: { color: COLORS.ink, fontWeight: '700' },
+  sidebarFoot: { marginTop: 'auto', borderTopWidth: 1, borderTopColor: '#3A85BE', paddingTop: 17, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  signedAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#EAF4FB', alignItems: 'center', justifyContent: 'center' },
   signedAvatarText: { color: COLORS.blue, fontSize: 11, fontWeight: '800' },
   signedName: { color: COLORS.ink, fontSize: 11, fontWeight: '700' },
   sidebarSignedName: { color: COLORS.white },
   signedNameCompact: { fontSize: 10 },
   signedRole: { color: COLORS.muted, fontSize: 10, marginTop: 2 },
   topbarUserDetailsCompact: { maxWidth: 72 },
-  signOut: { color: '#C4D0DF', fontSize: 18, paddingHorizontal: 4 },
+  signOut: { color: COLORS.white, fontSize: 18, paddingHorizontal: 4 },
   main: { flex: 1, minWidth: 0 },
   topbar: { height: 72, paddingHorizontal: 30, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', gap: 14, shadowColor: '#14233B', shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2, zIndex: 1 },
   topbarCompact: { height: 62, paddingHorizontal: 12, gap: 7 },
@@ -5459,46 +5528,55 @@ const styles = StyleSheet.create({
   userChipCompact: { gap: 5 },
   logoutButton: { paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, backgroundColor: COLORS.white },
   logoutButtonCompact: { paddingVertical: 7, paddingHorizontal: 8 },
-  logoutText: { fontSize: 11, color: '#475569', fontWeight: '700' },
+  logoutText: { fontSize: 11, color: COLORS.ink, fontWeight: '700' },
   mobileNav: { maxHeight: 50, backgroundColor: COLORS.white, borderBottomWidth: 1, borderColor: COLORS.line, flexGrow: 0 },
   mobileNavItem: { paddingVertical: 15, paddingHorizontal: 16, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  mobileNavHover: { backgroundColor: '#F3F7FF', transform: [{ translateY: -1 }] },
-  mobileNavActive: { borderBottomColor: COLORS.blue, backgroundColor: COLORS.paleBlue },
+  mobileNavHover: { backgroundColor: COLORS.paleBlue, transform: [{ translateY: -1 }] },
+  mobileNavActive: { borderBottomColor: COLORS.yellow, backgroundColor: COLORS.paleYellow },
   mobileNavText: { color: COLORS.muted, fontSize: 12, fontWeight: '600' },
-  mobileNavTextActive: { color: COLORS.blue },
+  mobileNavTextActive: { color: COLORS.ink },
   contentScroll: { flex: 1 },
   content: { padding: 30, maxWidth: 1540, width: '100%', alignSelf: 'center' },
   contentCompact: { paddingHorizontal: 15, paddingVertical: 21 },
-  pageHeading: { marginBottom: 25 },
-  pageKicker: { color: COLORS.blue, fontWeight: '800', letterSpacing: 1.35, fontSize: 9, marginBottom: 7 },
-  pageTitle: { color: COLORS.ink, fontWeight: '800', fontSize: 26, letterSpacing: -0.7 },
+  pageHeading: { backgroundColor: COLORS.blue, borderRadius: 12, padding: 20, marginBottom: 22, minHeight: 104, justifyContent: 'center', shadowColor: COLORS.blue, shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 3 },
+  pageKicker: { color: COLORS.yellow, fontWeight: '800', letterSpacing: 1.35, fontSize: 9, marginBottom: 8 },
+  pageTitle: { color: COLORS.white, fontWeight: '800', fontSize: 26, letterSpacing: -0.7 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 17, gap: 12 },
   sectionTitle: { color: COLORS.ink, fontSize: 17, fontWeight: '700' },
   sectionSubtitle: { color: COLORS.muted, fontSize: 12, marginTop: 5, lineHeight: 18 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 22 },
-  metric: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 18, flexGrow: 1, flexBasis: 170, minHeight: 126, shadowColor: '#172B4D', shadowOpacity: 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
-  metricHover: { transform: [{ translateY: -3 }], borderColor: '#C9D9F5', shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
-  metric_blue: { backgroundColor: COLORS.paleBlue, borderColor: '#D8E7FF' },
-  metric_green: { backgroundColor: '#EAF9F4', borderColor: '#D6F1E8' },
-  metric_amber: { backgroundColor: '#FFF7E8', borderColor: '#F7E8C9' },
+  metric: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, padding: 18, flexGrow: 1, flexBasis: 170, minHeight: 126, shadowColor: '#172B4D', shadowOpacity: 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+  metricHover: { transform: [{ translateY: -3 }], borderColor: '#D4EAF8', shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
+  metric_blue: { backgroundColor: COLORS.blue, borderColor: COLORS.blue },
+  metric_green: { backgroundColor: COLORS.paleGreen, borderColor: '#D8E9CC' },
+  metric_amber: { backgroundColor: COLORS.paleYellow, borderColor: COLORS.yellow },
   metricMark: { width: 28, height: 4, borderRadius: 2, marginBottom: 13 },
-  mark_blue: { backgroundColor: COLORS.blue },
+  mark_blue: { backgroundColor: COLORS.yellow },
   mark_green: { backgroundColor: COLORS.green },
-  mark_amber: { backgroundColor: '#E3A23B' },
+  mark_amber: { backgroundColor: COLORS.blue },
   metricLabel: { color: COLORS.muted, fontSize: 9, letterSpacing: 0.75, fontWeight: '800' },
+  metricLabel_blue: { color: COLORS.white },
+  metricLabel_green: { color: COLORS.greenText },
+  metricLabel_amber: { color: COLORS.blue },
   metricValue: { color: COLORS.ink, fontSize: 25, fontWeight: '800', marginTop: 7 },
-  metricDetail: { color: '#7D8AA0', fontSize: 10, marginTop: 5 },
+  metricValue_blue: { color: COLORS.white },
+  metricValue_green: { color: COLORS.greenText },
+  metricValue_amber: { color: COLORS.blue },
+  metricDetail: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
+  metricDetail_blue: { color: COLORS.white },
+  metricDetail_green: { color: COLORS.greenText },
+  metricDetail_amber: { color: COLORS.muted },
   dashboardColumns: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' },
-  panel: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 19, marginBottom: 16, shadowColor: '#172B4D', shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 1, overflow: 'visible' },
+  panel: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, padding: 20, marginBottom: 16, shadowColor: '#172B4D', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2, overflow: 'visible' },
   panelRaised: { zIndex: 50, elevation: 12, overflow: 'visible' },
   growPanel: { flexGrow: 2, flexBasis: 440 },
   dataTable: { width: '100%' },
-  tableHeader: { minHeight: 40, backgroundColor: '#F2F4F7', borderRadius: 7, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 11 },
-  th: { flex: 1, color: '#666D91', fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
+  tableHeader: { minHeight: 40, backgroundColor: COLORS.paleBlue, borderRadius: 8, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 11 },
+  th: { flex: 1, color: COLORS.blue, fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
   tableRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EAF0F5', paddingHorizontal: 10, gap: 11 },
-  td: { flex: 1, color: '#536278', fontSize: 11 },
+  td: { flex: 1, color: COLORS.ink, fontSize: 11 },
   tdStrong: { flex: 1, color: COLORS.ink, fontSize: 11, fontWeight: '700' },
-  tdSmall: { color: '#7D8AA0', fontSize: 9, marginTop: 4 },
+  tdSmall: { color: COLORS.muted, fontSize: 9, marginTop: 4 },
   tableCell: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   employeeActionsCell: { flex: 4.5, flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', gap: 6 },
   badge: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 },
@@ -5508,12 +5586,12 @@ const styles = StyleSheet.create({
   badge_red: { backgroundColor: COLORS.paleRed },
   badgeText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.1 },
   badgeText_blue: { color: COLORS.blue },
-  badgeText_green: { color: COLORS.green },
+  badgeText_green: { color: COLORS.greenText },
   badgeText_amber: { color: COLORS.amber },
   badgeText_red: { color: COLORS.red },
-  notice: { backgroundColor: '#F0F0FF', borderLeftWidth: 3, borderLeftColor: COLORS.blue, borderRadius: 10, padding: 16, marginTop: 16 },
+  notice: { backgroundColor: '#EAF4FB', borderLeftWidth: 3, borderLeftColor: COLORS.blue, borderRadius: 10, padding: 16, marginTop: 16 },
   noticeTitle: { color: COLORS.blue, fontSize: 12, fontWeight: '800', marginBottom: 5 },
-  noticeText: { color: '#566985', fontSize: 11, lineHeight: 17 },
+  noticeText: { color: COLORS.muted, fontSize: 11, lineHeight: 17 },
   adminGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   adminCard: { flexGrow: 1, flexShrink: 1, flexBasis: 340, maxWidth: 520 },
   adminCardHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
@@ -5522,13 +5600,13 @@ const styles = StyleSheet.create({
   avatarText: { color: COLORS.blue, fontSize: 14, fontWeight: '800' },
   cardTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '700' },
   cardSub: { color: COLORS.muted, fontSize: 10, marginTop: 4 },
-  contactText: { color: '#536278', fontSize: 11, marginBottom: 6 },
+  contactText: { color: COLORS.muted, fontSize: 11, marginBottom: 6 },
   detailStrip: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderBottomWidth: 1, borderColor: COLORS.line, marginTop: 14, paddingVertical: 11 },
-  detailLabel: { color: '#8792A2', fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
-  teamLabel: { color: '#929DAE', fontSize: 8, fontWeight: '800', letterSpacing: 0.7, marginTop: 13, marginBottom: 5 },
-  teamNames: { color: '#536177', fontSize: 10, lineHeight: 16 },
+  detailLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
+  teamLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '800', letterSpacing: 0.7, marginTop: 13, marginBottom: 5 },
+  teamNames: { color: COLORS.ink, fontSize: 10, lineHeight: 16 },
   rowActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 15, gap: 6 },
-  bodyText: { color: '#5F6F85', fontSize: 12, lineHeight: 18, marginTop: 6 },
+  bodyText: { color: COLORS.ink, fontSize: 12, lineHeight: 18, marginTop: 6 },
   searchInput: { height: 44, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 14, marginBottom: 16, color: COLORS.ink, fontSize: 12 },
   reportControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12, overflow: 'visible' },
   reportControlsRaised: { zIndex: 50, overflow: 'visible' },
@@ -5541,12 +5619,12 @@ const styles = StyleSheet.create({
   selectControlArrow: { color: COLORS.muted, fontSize: 17 },
   selectOptions: { position: 'absolute', top: '100%', marginTop: 4, left: 0, right: 0, maxHeight: 280, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, zIndex: 100, shadowColor: '#172B4D', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 16 },
   selectOption: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingVertical: 10, paddingHorizontal: 14, borderBottomWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white },
-  selectOptionActive: { backgroundColor: COLORS.paleBlue, borderLeftWidth: 3, borderLeftColor: COLORS.blue },
+  selectOptionActive: { backgroundColor: COLORS.paleYellow, borderLeftWidth: 3, borderLeftColor: COLORS.yellow },
   selectOptionText: { flex: 1, color: COLORS.ink, fontSize: 13, lineHeight: 18 },
-  selectOptionTextActive: { color: COLORS.blue, fontWeight: '700' },
-  caption: { color: '#7D8AA0', fontSize: 10, lineHeight: 16, marginTop: 13 },
+  selectOptionTextActive: { color: COLORS.ink, fontWeight: '700' },
+  caption: { color: COLORS.muted, fontSize: 10, lineHeight: 16, marginTop: 13 },
   empty: { padding: 26, alignItems: 'center' },
-  emptyText: { color: '#8995A7', fontSize: 12 },
+  emptyText: { color: COLORS.muted, fontSize: 12 },
   adminSalaryRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: '#EAF0F5', gap: 14 },
   adminSalaryRowWrap: { flexWrap: 'wrap', paddingVertical: 8 },
   adminSalaryActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
@@ -5557,8 +5635,8 @@ const styles = StyleSheet.create({
   auditLine: { flexDirection: 'row', gap: 12, paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: '#EAF0F5' },
   auditDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.blue, marginTop: 4 },
   auditMessage: { color: COLORS.ink, fontSize: 11, fontWeight: '600', lineHeight: 16 },
-  auditMeta: { color: '#8A96A7', fontSize: 9, marginTop: 4 },
-  footerText: { color: '#8996A9', fontSize: 8, letterSpacing: 1, marginTop: 24, marginBottom: 8 },
+  auditMeta: { color: COLORS.muted, fontSize: 9, marginTop: 4 },
+  footerText: { color: COLORS.muted, fontSize: 8, letterSpacing: 1, marginTop: 24, marginBottom: 8 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(17,29,49,0.54)', justifyContent: 'center', alignItems: 'center', padding: 16 },
   modalCard: { width: '100%', maxWidth: 540, maxHeight: '91%', backgroundColor: COLORS.white, borderRadius: 16, padding: 24, shadowColor: '#14233B', shadowOpacity: 0.18, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
   modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, paddingBottom: 13, borderBottomWidth: 1, borderColor: COLORS.line },
@@ -5571,43 +5649,43 @@ const styles = StyleSheet.create({
   feedbackIcon_warning: { backgroundColor: COLORS.paleAmber },
   feedbackIcon_error: { backgroundColor: COLORS.paleRed },
   feedbackIcon_information: { backgroundColor: COLORS.paleBlue },
-  feedbackIcon_confirmation: { backgroundColor: '#EEF0FF' },
+  feedbackIcon_confirmation: { backgroundColor: '#FFFDE5' },
   feedbackIconText: { fontSize: 19, fontWeight: '800' },
-  feedbackIconText_success: { color: COLORS.green },
+  feedbackIconText_success: { color: COLORS.greenText },
   feedbackIconText_warning: { color: COLORS.amber },
   feedbackIconText_error: { color: COLORS.red },
   feedbackIconText_information: { color: COLORS.blue },
   feedbackIconText_confirmation: { color: COLORS.blue },
   feedbackTitle: { color: COLORS.ink, fontSize: 17, fontWeight: '800' },
   feedbackType: { color: COLORS.muted, fontSize: 8, fontWeight: '800', letterSpacing: 1, marginTop: 4 },
-  feedbackMessage: { color: '#536278', fontSize: 13, lineHeight: 20 },
+  feedbackMessage: { color: COLORS.ink, fontSize: 13, lineHeight: 20 },
   feedbackActions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 21 },
   closeText: { color: COLORS.muted, fontSize: 18, paddingHorizontal: 5 },
   checkRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderColor: '#F1F3F7' },
   checkBox: { width: 17, height: 17, borderWidth: 1, borderColor: '#C7D0DE', borderRadius: 4, textAlign: 'center', color: COLORS.white, fontSize: 11, overflow: 'hidden' },
   checkBoxOn: { backgroundColor: COLORS.blue, borderColor: COLORS.blue },
-  checkLabel: { color: '#536177', fontSize: 11 },
-  disabledText: { color: '#AAB3C0' },
+  checkLabel: { color: COLORS.ink, fontSize: 11 },
+  disabledText: { color: COLORS.muted },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 11 },
   choice: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: '#D7E0EC', backgroundColor: COLORS.white },
-  choiceActive: { backgroundColor: COLORS.paleBlue, borderColor: '#AFC2FF' },
-  choiceText: { color: '#5F6F85', fontSize: 10, fontWeight: '600' },
-  choiceTextActive: { color: COLORS.blue },
+  choiceActive: { backgroundColor: COLORS.paleYellow, borderColor: COLORS.yellow },
+  choiceText: { color: COLORS.muted, fontSize: 10, fontWeight: '600' },
+  choiceTextActive: { color: COLORS.ink },
   calendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, marginBottom: 8 },
   calendarMonth: { color: COLORS.ink, fontSize: 14, fontWeight: '700' },
   calendarWeek: { flexDirection: 'row' },
   calendarWeekday: { flex: 1, textAlign: 'center', color: COLORS.muted, fontSize: 9, fontWeight: '700', paddingVertical: 6 },
   calendarDay: { flex: 1, minHeight: 76, borderWidth: 1, borderColor: COLORS.line, padding: 3, backgroundColor: COLORS.white },
   calendarBlank: { backgroundColor: '#F8F9FC' },
-  calendarHoliday: { backgroundColor: '#FFF7E8' },
-  calendarPublicEvent: { backgroundColor: '#F1EFFF' },
-  calendarSelected: { borderColor: COLORS.blue, borderWidth: 2 },
+  calendarHoliday: { backgroundColor: COLORS.paleYellow },
+  calendarPublicEvent: { backgroundColor: COLORS.paleBlue },
+  calendarSelected: { backgroundColor: COLORS.paleYellow, borderColor: COLORS.yellow, borderWidth: 2 },
   calendarDayNumber: { color: COLORS.ink, fontSize: 10, fontWeight: '800', marginBottom: 2 },
   calendarHolidayText: { color: COLORS.amber, fontSize: 7, lineHeight: 9, fontWeight: '700' },
   calendarEventText: { color: COLORS.blue, fontSize: 7, lineHeight: 9, fontWeight: '700' },
-  calendarStatusText: { color: COLORS.green, fontSize: 7, lineHeight: 9, fontWeight: '700' },
+  calendarStatusText: { color: COLORS.greenText, fontSize: 7, lineHeight: 9, fontWeight: '700' },
   calendarLeaveText: { color: COLORS.red, fontSize: 7, lineHeight: 9, fontWeight: '700' },
-  calendarNoRecord: { color: '#8995A7', fontSize: 7, lineHeight: 9 },
+  calendarNoRecord: { color: COLORS.muted, fontSize: 7, lineHeight: 9 },
   calendarLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 9 },
   calendarLegendText: { color: COLORS.muted, fontSize: 9 },
   holidayRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTopWidth: 1, borderColor: COLORS.line, paddingVertical: 6 },
@@ -5634,17 +5712,17 @@ const styles = StyleSheet.create({
   neftAutofillBox: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 14, marginTop: 4, marginBottom: 14 },
   neftCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderColor: COLORS.line },
   neftAutofillLabel: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  neftEditBtn: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 6, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: '#CFE0FF' },
+  neftEditBtn: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 6, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: '#D4EAF8' },
   neftEditBtnText: { color: COLORS.blue, fontSize: 11, fontWeight: '700' },
   neftDetailsList: { marginTop: 2 },
   neftDetailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: '#EAF0F5' },
   neftDetailRowLast: { borderBottomWidth: 0, paddingBottom: 2 },
-  neftDetailLabel: { color: '#536278', fontSize: 12, fontWeight: '700' },
+  neftDetailLabel: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
   neftDetailValue: { color: COLORS.ink, fontSize: 12, fontWeight: '600' },
   neftEditFields: { marginTop: 8 },
   neftUtrWrap: { marginTop: 2 },
   selectedChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
-  selectedChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 16, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: '#B8D0FF' },
+  selectedChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 16, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: '#D4EAF8' },
   selectedChipText: { color: COLORS.blue, fontSize: 12, fontWeight: '700' },
   selectedChipRemove: { paddingHorizontal: 2 },
   selectedChipRemoveText: { color: COLORS.blue, fontSize: 12, fontWeight: '800' },
