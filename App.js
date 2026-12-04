@@ -1428,6 +1428,86 @@ function DobPickerField({ label, value, onChangeText, maxDate, error }) {
   );
 }
 
+function AttendanceReportPeriodPicker({ value, onChange }) {
+  const [openPicker, setOpenPicker] = useState('');
+  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const match = String(value || '').match(/^(\d{4})-(\d{2})$/);
+  const year = match ? Number(match[1]) : new Date().getFullYear();
+  const month = match ? Number(match[2]) : new Date().getMonth() + 1;
+  const currentYear = new Date().getFullYear();
+  const years = Array.from({ length: Math.max(1, currentYear - 1940 + 1) }, (_, index) => currentYear - index);
+  const updatePeriod = (nextMonth, nextYear) => {
+    onChange(`${nextYear}-${String(nextMonth).padStart(2, '0')}`);
+  };
+
+  return (
+    <View style={styles.reportPeriodPicker}>
+      <View style={styles.reportPeriodField}>
+        <Text style={styles.fieldLabel}>Month</Text>
+        <Pressable
+          onPress={() => setOpenPicker((current) => current === 'month' ? '' : 'month')}
+          style={styles.selectControl}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: openPicker === 'month' }}
+        >
+          <Text style={styles.selectControlText}>{monthNames[month - 1] || monthNames[0]}</Text>
+          <Text style={styles.selectControlArrow}>{openPicker === 'month' ? '⌃' : '⌄'}</Text>
+        </Pressable>
+        {openPicker === 'month' && (
+          <ScrollView style={styles.reportPeriodOptions} nestedScrollEnabled showsVerticalScrollIndicator>
+            {monthNames.map((monthName, index) => {
+              const isSelected = month === index + 1;
+              return (
+                <Pressable
+                  key={monthName}
+                  onPress={() => {
+                    updatePeriod(index + 1, year);
+                    setOpenPicker('');
+                  }}
+                  style={[styles.selectOption, isSelected && styles.selectOptionActive]}
+                >
+                  <Text style={[styles.selectOptionText, isSelected && styles.selectOptionTextActive]}>{monthName}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
+      </View>
+      <View style={styles.reportPeriodField}>
+        <Text style={styles.fieldLabel}>Year</Text>
+        <Pressable
+          onPress={() => setOpenPicker((current) => current === 'year' ? '' : 'year')}
+          style={styles.selectControl}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: openPicker === 'year' }}
+        >
+          <Text style={styles.selectControlText}>{year}</Text>
+          <Text style={styles.selectControlArrow}>{openPicker === 'year' ? '⌃' : '⌄'}</Text>
+        </Pressable>
+        {openPicker === 'year' && (
+          <ScrollView style={styles.reportPeriodOptions} nestedScrollEnabled showsVerticalScrollIndicator>
+            {years.map((yearOption) => {
+              const isSelected = year === yearOption;
+              return (
+                <Pressable
+                  key={yearOption}
+                  onPress={() => {
+                    updatePeriod(month, yearOption);
+                    setOpenPicker('');
+                  }}
+                  style={[styles.selectOption, isSelected && styles.selectOptionActive]}
+                >
+                  <Text style={[styles.selectOptionText, isSelected && styles.selectOptionTextActive]}>{yearOption}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        )}
+      </View>
+    </View>
+  );
+}
+
 /**
  * Searchable dropdown for selecting loan recipients:
  * multi-select with removable chips for Employees, single-select for Admins.
@@ -4282,9 +4362,7 @@ function App() {
               {!attendanceReportEmployees.length && <Empty text="No assigned employees are available." />}
             </ScrollView>}
           </View>
-          <View style={styles.reportMonthField}>
-            <Field label="Month" value={attendanceReportMonth} onChangeText={setAttendanceReportMonth} inputType="month" placeholder="YYYY-MM" />
-          </View>
+          <AttendanceReportPeriodPicker value={attendanceReportMonth} onChange={setAttendanceReportMonth} />
           <Button title="Download attendance report PDF" onPress={downloadAttendanceReport} disabled={!attendanceReportEmployee || !/^\d{4}-\d{2}$/.test(attendanceReportMonth)} />
         </View>
       </View>}
@@ -5455,7 +5533,9 @@ const styles = StyleSheet.create({
   reportControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12, overflow: 'visible' },
   reportControlsRaised: { zIndex: 50, overflow: 'visible' },
   reportEmployeeField: { flex: 1, minWidth: 240, position: 'relative', zIndex: 60, overflow: 'visible' },
-  reportMonthField: { width: 170 },
+  reportPeriodPicker: { flexDirection: 'row', flex: 1, minWidth: 240, gap: 10 },
+  reportPeriodField: { flex: 1, minWidth: 110 },
+  reportPeriodOptions: { maxHeight: 220, marginTop: 4, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, overflow: 'hidden' },
   selectControl: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 13, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8 },
   selectControlText: { flex: 1, color: COLORS.ink, fontSize: 13 },
   selectControlArrow: { color: COLORS.muted, fontSize: 17 },
