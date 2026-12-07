@@ -2,7 +2,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  Animated,
+  Easing,
   Image,
+  ImageBackground,
   Modal,
   Platform,
   Pressable,
@@ -19,25 +22,53 @@ import * as Sharing from 'expo-sharing';
 import { readSheet } from 'read-excel-file/universal';
 import writeXlsxFile from 'write-excel-file/universal';
 
-const COLORS = {
-  ink: '#1F2937',
-  muted: '#667085',
-  line: '#E4E7EC',
-  canvas: '#F6F8FB',
+const LIGHT_COLORS = {
+  ink: '#0F172A',
+  muted: '#475569',
+  line: '#D7E2F0',
+  canvas: '#EEF4FB',
   white: '#FFFFFF',
-  blue: '#0866B5',
-  paleBlue: '#EAF4FB',
-  yellow: '#F5E900',
-  paleYellow: '#FFFDE5',
-  green: '#59B52D',
-  greenText: '#376E1B',
-  paleGreen: '#F0F8EA',
-  amber: '#746D00',
-  paleAmber: '#FFFDE5',
+  surfaceAlt: '#F4F8FE',
+  blue: '#4F46E5',
+  accent: '#7C3AED',
+  paleBlue: '#EBF2FF',
+  yellow: '#6366F1',
+  paleYellow: '#EEF2FF',
+  green: '#10B981',
+  greenText: '#047857',
+  orange: '#F28C28',
+  paleGreen: '#ECFDF5',
+  amber: '#B45309',
+  paleAmber: '#FFFBEB',
   red: '#B42318',
   paleRed: '#FEF3F2',
-  navy: '#0866B5',
+  navy: '#08142B',
 };
+
+const DARK_COLORS = {
+  ink: '#F8FAFC',
+  muted: '#94A3B8',
+  line: '#1E3254',
+  canvas: '#030A18',
+  white: '#0B152E',
+  surfaceAlt: '#111E3A',
+  blue: '#60A5FA',
+  accent: '#818CF8',
+  paleBlue: 'rgba(59, 130, 246, 0.16)',
+  yellow: '#818CF8',
+  paleYellow: 'rgba(99, 102, 241, 0.18)',
+  green: '#34D399',
+  greenText: '#6EE7B7',
+  orange: '#FBBF24',
+  paleGreen: 'rgba(16, 185, 129, 0.16)',
+  amber: '#FCD34D',
+  paleAmber: 'rgba(245, 158, 11, 0.16)',
+  red: '#FCA5A5',
+  paleRed: 'rgba(239, 68, 68, 0.18)',
+  navy: '#050D1F',
+};
+
+const COLORS = LIGHT_COLORS;
 
 const MONTH = 'November 2026';
 const WORKSPACE_STORAGE_KEY = 'hrms-organisation-workspace-v1';
@@ -48,6 +79,7 @@ const ADMIN_MODULE_PERMISSIONS = [
   { key: 'attendance', label: 'Attendance (includes Overtime)', description: 'Assigned employee attendance, punches, breaks, overtime, leave records, and reports.' },
 ];
 const MotionContext = React.createContext(false);
+const ThemeContext = React.createContext({ colors: LIGHT_COLORS, styles: {}, isDark: false });
 const MAX_EMPLOYEE_IMPORT_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_EMPLOYEE_IMPORT_ROWS = 5000;
 const EMPLOYEE_IMPORT_FIELDS = [
@@ -126,6 +158,12 @@ const employeeCodeNumber = (code) => {
   return match ? Number(match[1]) : 0;
 };
 const displayEmployeeId = (employee) => employee?.employeeCode || employee?.id || '—';
+const nextAvailableEmployeeCode = (employeeList = []) => {
+  const usedCodes = new Set(employeeList.map((employee) => String(employee.employeeCode || '').trim().toUpperCase()).filter(Boolean));
+  let seq = 1;
+  while (usedCodes.has(formatEmployeeCode(seq))) seq += 1;
+  return formatEmployeeCode(seq);
+};
 const assignMissingEmployeeCodes = (employeeList = [], minNextSeq = 1) => {
   const used = new Set();
   let maxNum = Math.max(0, Number(minNextSeq) - 1);
@@ -1217,31 +1255,253 @@ const updateLoanRepaymentHistory = (requests, requestId, payrollMonth, amount, o
   });
 };
 
-function Button({ title, onPress, variant = 'primary', small = false, disabled = false }) {
+function Button({ title, onPress, variant = 'primary', small = false, disabled = false, loading = false, style, disableMotion = false }) {
+  const { styles } = React.useContext(ThemeContext);
   const [hovered, setHovered] = useState(false);
   const reduceMotion = React.useContext(MotionContext);
+  const isDisabled = disabled || loading;
   return (
     <Pressable
-      disabled={disabled}
+      disabled={isDisabled}
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       style={({ pressed }) => [
         styles.button,
         styles[`button_${variant}`],
+        style,
         small && styles.buttonSmall,
-        !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
-        hovered && Platform.OS === 'web' && !reduceMotion && !disabled && styles.buttonHover,
-        pressed && !reduceMotion && !disabled && styles.buttonPressed,
-        disabled && styles.buttonDisabled,
+        !disableMotion && !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
+        hovered && !disableMotion && Platform.OS === 'web' && !reduceMotion && !isDisabled && styles.buttonHover,
+        pressed && !disableMotion && !reduceMotion && !isDisabled && styles.buttonPressed,
+        isDisabled && styles.buttonDisabled,
       ]}
     >
-      <Text style={[styles.buttonText, styles[`buttonText_${variant}`], small && styles.buttonTextSmall]}>{title}</Text>
+      <Text style={[styles.buttonText, styles[`buttonText_${variant}`], small && styles.buttonTextSmall]}>
+        {loading ? `${title} ...` : title}
+      </Text>
     </Pressable>
   );
 }
 
+function AnimatedModalCard({ style, children }) {
+  const reduceMotion = React.useContext(MotionContext);
+  const anim = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anim.setValue(1);
+      return;
+    }
+    anim.setValue(0);
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 190,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [reduceMotion, anim]);
+
+  const scale = anim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] });
+  return (
+    <Animated.View style={[style, !reduceMotion && { opacity: anim, transform: [{ scale }] }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+function AnimatedSection({ transitionKey, children }) {
+  const reduceMotion = React.useContext(MotionContext);
+  const anim = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anim.setValue(1);
+      return;
+    }
+    anim.setValue(0);
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [transitionKey, reduceMotion, anim]);
+
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
+  return (
+    <Animated.View style={!reduceMotion ? { opacity: anim, transform: [{ translateY }] } : undefined}>
+      {children}
+    </Animated.View>
+  );
+}
+
+function HoverTableRow({ style, children }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const [hovered, setHovered] = useState(false);
+  return (
+    <View
+      {...(Platform.OS === 'web' ? {
+        onPointerEnter: () => setHovered(true),
+        onPointerLeave: () => setHovered(false),
+      } : {})}
+      style={[
+        styles.tableRow,
+        style,
+        !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
+        hovered && Platform.OS === 'web' && styles.tableRowHover,
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+
+function DropdownArrow({ open }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const anim = useRef(new Animated.Value(open ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anim.setValue(open ? 1 : 0);
+      return;
+    }
+    Animated.timing(anim, {
+      toValue: open ? 1 : 0,
+      duration: 160,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [open, reduceMotion, anim]);
+
+  const rotate = anim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] });
+  return (
+    <Animated.Text style={[styles.selectControlArrow, { transform: [{ rotate }] }]}>
+      ⌄
+    </Animated.Text>
+  );
+}
+
+function AnimatedDropdown({ open, style, children }) {
+  const reduceMotion = React.useContext(MotionContext);
+  const [mounted, setMounted] = useState(open);
+  const anim = useRef(new Animated.Value(open ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      if (reduceMotion) {
+        anim.setValue(1);
+        return;
+      }
+      anim.setValue(0);
+      Animated.timing(anim, {
+        toValue: 1,
+        duration: 170,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    } else if (mounted) {
+      if (reduceMotion) {
+        anim.setValue(0);
+        setMounted(false);
+        return;
+      }
+      Animated.timing(anim, {
+        toValue: 0,
+        duration: 130,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setMounted(false);
+      });
+    }
+  }, [open, reduceMotion, anim, mounted]);
+
+  if (!mounted) return null;
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [-6, 0] });
+  return (
+    <Animated.View style={[style, !reduceMotion && { opacity: anim, transform: [{ translateY }] }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+function AnimatedProgressBar({ progress = 0, tone = 'blue', label }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+  const anim = useRef(new Animated.Value(reduceMotion ? clamped : 0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anim.setValue(clamped);
+      return;
+    }
+    Animated.timing(anim, {
+      toValue: clamped,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [clamped, reduceMotion, anim]);
+
+  const widthPercent = anim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
+  return (
+    <View style={styles.progressWrap}>
+      {!!label && <View style={styles.progressHeader}><Text style={styles.progressLabel}>{label}</Text><Text style={styles.progressPercent}>{Math.round(clamped * 100)}%</Text></View>}
+      <View style={styles.progressTrack}>
+        <Animated.View style={[styles.progressFill, styles[`progressFill_${tone}`], { width: widthPercent }]} />
+      </View>
+    </View>
+  );
+}
+
+function ToastBanner({ toast, onDismiss }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const anim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!toast) return;
+    if (reduceMotion) {
+      anim.setValue(1);
+      return;
+    }
+    anim.setValue(0);
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [toast, reduceMotion, anim]);
+
+  if (!toast) return null;
+  const icons = { success: '✓', warning: '!', error: '!', information: 'i' };
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [-14, 0] });
+  return (
+    <View pointerEvents="box-none" style={styles.toastHost}>
+      <Animated.View style={[styles.toastCard, styles[`toastCard_${toast.type}`], !reduceMotion && { opacity: anim, transform: [{ translateY }] }]}>
+        <View style={[styles.toastBadge, styles[`toastBadge_${toast.type}`]]}>
+          <Text style={[styles.toastBadgeText, styles[`toastBadgeText_${toast.type}`]]}>{icons[toast.type] || icons.information}</Text>
+        </View>
+        <View style={styles.toastBody}>
+          <Text style={styles.toastTitle}>{toast.title}</Text>
+          <Text numberOfLines={3} style={styles.toastMessage}>{toast.message}</Text>
+        </View>
+        <Pressable onPress={onDismiss} style={styles.toastClose} accessibilityRole="button" accessibilityLabel="Dismiss notification">
+          <Text style={styles.toastCloseText}>✕</Text>
+        </Pressable>
+      </Animated.View>
+    </View>
+  );
+}
+
 function InAppDialog({ dialog, busy, onDismiss, onAction }) {
+  const { styles } = React.useContext(ThemeContext);
   if (!dialog) return null;
   const isConfirmation = dialog.type === 'confirmation';
   const stylesByType = {
@@ -1255,7 +1515,7 @@ function InAppDialog({ dialog, busy, onDismiss, onAction }) {
   const destructive = /(delete|remove|deactivate)/i.test(dialog.actionLabel || '');
   return (
     <View style={styles.modalBackdrop}>
-      <View style={styles.feedbackCard}>
+      <AnimatedModalCard style={styles.feedbackCard}>
         <View style={styles.feedbackHead}>
           <View style={stylesByType[dialog.type] || stylesByType.information}>
             <Text style={[styles.feedbackIconText, styles[`feedbackIconText_${dialog.type}`]]}>{icons[dialog.type] || icons.information}</Text>
@@ -1271,28 +1531,35 @@ function InAppDialog({ dialog, busy, onDismiss, onAction }) {
           <Button
             title={isConfirmation ? dialog.actionLabel || 'Confirm' : dialog.actionLabel || 'Close'}
             variant={isConfirmation && destructive ? 'danger' : 'primary'}
-            disabled={busy}
+            loading={busy}
             onPress={onAction}
           />
         </View>
-      </View>
+      </AnimatedModalCard>
     </View>
   );
 }
 
 function Badge({ children, tone = 'blue' }) {
-  return <View style={[styles.badge, styles[`badge_${tone}`]]}><Text style={[styles.badgeText, styles[`badgeText_${tone}`]]}>{children}</Text></View>;
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  return (
+    <View style={[styles.badge, styles[`badge_${tone}`], !reduceMotion && Platform.OS === 'web' && styles.motionTransition]}>
+      <Text style={[styles.badgeText, styles[`badgeText_${tone}`]]}>{children}</Text>
+    </View>
+  );
 }
 
-function Field({ label, value, onChangeText, placeholder, secureTextEntry, keyboardType, multiline, editable = true, inputType, min, trailingAction, error, leadingText }) {
+function Field({ label, value, onChangeText, placeholder, secureTextEntry, keyboardType, multiline, editable = true, inputType, min, trailingAction, error, leadingText, dark = false, compact = false, disableMotion = false }) {
+  const { colors: COLORS, styles } = React.useContext(ThemeContext);
   const [focused, setFocused] = useState(false);
   const reduceMotion = React.useContext(MotionContext);
   return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+    <View style={[styles.field, compact && styles.fieldCompact]}>
+      <Text style={[styles.fieldLabel, dark && styles.darkFieldLabel, compact && styles.fieldLabelCompact]}>{label}</Text>
       <View style={[trailingAction && styles.inputWithAction, leadingText && { flexDirection: 'row', alignItems: 'center' }]}>
         {leadingText ? (
-          <View style={[styles.input, { width: 'auto', paddingHorizontal: 12, marginRight: 8, backgroundColor: '#F2F4F7', justifyContent: 'center' }]} pointerEvents="none">
+          <View style={[styles.input, { width: 'auto', paddingHorizontal: 12, marginRight: 8, backgroundColor: COLORS.surfaceAlt, justifyContent: 'center' }]} pointerEvents="none">
             <Text style={{ color: COLORS.ink, fontWeight: '600' }}>{leadingText}</Text>
           </View>
         ) : null}
@@ -1312,10 +1579,12 @@ function Field({ label, value, onChangeText, placeholder, secureTextEntry, keybo
           {...(Platform.OS === 'web' && inputType ? { type: inputType, min } : {})}
           style={[
             styles.input,
+            dark && styles.darkInput,
+            compact && styles.inputCompact,
             leadingText && { flex: 1 },
             multiline && styles.inputMultiline,
             trailingAction && styles.inputWithActionField,
-            !reduceMotion && Platform.OS === 'web' && styles.inputMotion,
+            !disableMotion && !reduceMotion && Platform.OS === 'web' && styles.inputMotion,
             focused && editable && styles.inputFocused,
             Boolean(error) && { borderColor: COLORS.red },
           ]}
@@ -1344,6 +1613,7 @@ function DatePickerField({
   calendarLabel = 'date',
   error,
 }) {
+  const { colors: COLORS, styles } = React.useContext(ThemeContext);
   const [open, setOpen] = useState(false);
   const [pickingYear, setPickingYear] = useState(false);
 
@@ -1490,6 +1760,7 @@ function DatePickerField({
 }
 
 function DobPickerField({ label, value, onChangeText, maxDate, error }) {
+  const { colors: COLORS } = React.useContext(ThemeContext);
   return (
     <View>
       <DatePickerField
@@ -1505,6 +1776,7 @@ function DobPickerField({ label, value, onChangeText, maxDate, error }) {
 }
 
 function AttendanceReportPeriodPicker({ value, onChange }) {
+  const { styles } = React.useContext(ThemeContext);
   const [openPicker, setOpenPicker] = useState('');
   const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const match = String(value || '').match(/^(\d{4})-(\d{2})$/);
@@ -1527,9 +1799,9 @@ function AttendanceReportPeriodPicker({ value, onChange }) {
           accessibilityState={{ expanded: openPicker === 'month' }}
         >
           <Text style={styles.selectControlText}>{monthNames[month - 1] || monthNames[0]}</Text>
-          <Text style={styles.selectControlArrow}>{openPicker === 'month' ? '⌃' : '⌄'}</Text>
+          <DropdownArrow open={openPicker === 'month'} />
         </Pressable>
-        {openPicker === 'month' && (
+        <AnimatedDropdown open={openPicker === 'month'}>
           <ScrollView style={styles.reportPeriodOptions} nestedScrollEnabled showsVerticalScrollIndicator>
             {monthNames.map((monthName, index) => {
               const isSelected = month === index + 1;
@@ -1547,7 +1819,7 @@ function AttendanceReportPeriodPicker({ value, onChange }) {
               );
             })}
           </ScrollView>
-        )}
+        </AnimatedDropdown>
       </View>
       <View style={styles.reportPeriodField}>
         <Text style={styles.fieldLabel}>Year</Text>
@@ -1558,9 +1830,9 @@ function AttendanceReportPeriodPicker({ value, onChange }) {
           accessibilityState={{ expanded: openPicker === 'year' }}
         >
           <Text style={styles.selectControlText}>{year}</Text>
-          <Text style={styles.selectControlArrow}>{openPicker === 'year' ? '⌃' : '⌄'}</Text>
+          <DropdownArrow open={openPicker === 'year'} />
         </Pressable>
-        {openPicker === 'year' && (
+        <AnimatedDropdown open={openPicker === 'year'}>
           <ScrollView style={styles.reportPeriodOptions} nestedScrollEnabled showsVerticalScrollIndicator>
             {years.map((yearOption) => {
               const isSelected = year === yearOption;
@@ -1578,7 +1850,7 @@ function AttendanceReportPeriodPicker({ value, onChange }) {
               );
             })}
           </ScrollView>
-        )}
+        </AnimatedDropdown>
       </View>
     </View>
   );
@@ -1589,6 +1861,7 @@ function AttendanceReportPeriodPicker({ value, onChange }) {
  * multi-select with removable chips for Employees, single-select for Admins.
  */
 function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChangeSelectedIds, loanBalanceFn, error = '' }) {
+  const { colors: COLORS, styles } = React.useContext(ThemeContext);
   const isEmployee = personType !== 'admin';
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -1655,57 +1928,56 @@ function LoanRecipientPicker({ personType, people = [], selectedIds = [], onChan
               : `${selectedPeople[0].name} · ${idLabel(selectedPeople[0])}`
             : isEmployee ? 'Select Employee...' : 'Select Admin...'}
         </Text>
-        <Text style={styles.selectControlArrow}>{open ? '⌃' : '⌄'}</Text>
+        <DropdownArrow open={open} />
       </Pressable>
-      {open && (
-        <View style={styles.inlineDropdownPanel}>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder={isEmployee ? 'Search by employee name or ID (e.g. EMP001)' : 'Search by admin name or ID'}
-            placeholderTextColor={COLORS.muted}
-            style={styles.inlineDropdownSearch}
-          />
-          <ScrollView style={styles.inlineDropdownList} nestedScrollEnabled showsVerticalScrollIndicator>
-            {filtered.map((person) => {
-              const selected = selectedIds.includes(person.id);
-              const hasActiveLoan = loanBalanceFn(person) > 0;
-              return (
-                <Pressable
-                  key={person.id}
-                  disabled={hasActiveLoan}
-                  onPress={() => togglePerson(person)}
-                  style={[
-                    styles.selectOption,
-                    selected && styles.selectOptionActive,
-                    hasActiveLoan && styles.inlineDropdownOptionDisabled,
-                  ]}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.selectOptionText, selected && styles.selectOptionTextActive, hasActiveLoan && styles.disabledText]}>
-                      {person.name} · {idLabel(person)}
-                    </Text>
-                  </View>
-                  {hasActiveLoan ? (
-                    <Badge tone="amber">Active loan</Badge>
-                  ) : (
-                    <Text style={[styles.inlineDropdownCheck, selected && styles.inlineDropdownCheckActive]}>
-                      {selected ? '✓' : ''}
-                    </Text>
-                  )}
-                </Pressable>
-              );
-            })}
-            {!filtered.length && <Empty text={`No matching ${isEmployee ? 'employees' : 'admins'} found.`} />}
-          </ScrollView>
-        </View>
-      )}
+      <AnimatedDropdown open={open} style={styles.inlineDropdownPanel}>
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder={isEmployee ? 'Search by employee name or ID (e.g. EMP001)' : 'Search by admin name or ID'}
+          placeholderTextColor={COLORS.muted}
+          style={styles.inlineDropdownSearch}
+        />
+        <ScrollView style={styles.inlineDropdownList} nestedScrollEnabled showsVerticalScrollIndicator>
+          {filtered.map((person) => {
+            const selected = selectedIds.includes(person.id);
+            const hasActiveLoan = loanBalanceFn(person) > 0;
+            return (
+              <Pressable
+                key={person.id}
+                disabled={hasActiveLoan}
+                onPress={() => togglePerson(person)}
+                style={[
+                  styles.selectOption,
+                  selected && styles.selectOptionActive,
+                  hasActiveLoan && styles.inlineDropdownOptionDisabled,
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.selectOptionText, selected && styles.selectOptionTextActive, hasActiveLoan && styles.disabledText]}>
+                    {person.name} · {idLabel(person)}
+                  </Text>
+                </View>
+                {hasActiveLoan ? (
+                  <Badge tone="amber">Active loan</Badge>
+                ) : (
+                  <Text style={[styles.inlineDropdownCheck, selected && styles.inlineDropdownCheckActive]}>
+                    {selected ? '✓' : ''}
+                  </Text>
+                )}
+              </Pressable>
+            );
+          })}
+          {!filtered.length && <Empty text={`No matching ${isEmployee ? 'employees' : 'admins'} found.`} />}
+        </ScrollView>
+      </AnimatedDropdown>
       {error ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: 4 }}>{error}</Text> : null}
     </View>
   );
 }
 
 function PaymentMethodFields({ method, details = {}, amount, onMethodChange, onDetailsChange, bankDetails, onBankDetailsUpdate }) {
+  const { styles } = React.useContext(ThemeContext);
   const update = (field, value) => onDetailsChange({ ...details, [field]: value });
   const [neftEditing, setNeftEditing] = React.useState(false);
 
@@ -1821,6 +2093,7 @@ function PaymentMethodFields({ method, details = {}, amount, onMethodChange, onD
 }
 
 function SectionTitle({ title, subtitle, action }) {
+  const { styles } = React.useContext(ThemeContext);
   return (
     <View style={styles.sectionHeading}>
       <View style={{ flex: 1 }}>
@@ -1832,11 +2105,72 @@ function SectionTitle({ title, subtitle, action }) {
   );
 }
 
-function Metric({ label, value, detail, tone = 'blue' }) {
+function Metric({ label, value, detail, tone = 'blue', index = 0 }) {
+  const { styles } = React.useContext(ThemeContext);
   const [hovered, setHovered] = useState(false);
   const reduceMotion = React.useContext(MotionContext);
+  const entrance = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const [displayValue, setDisplayValue] = useState(value);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      entrance.setValue(1);
+      return;
+    }
+    entrance.setValue(0);
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: 240,
+      delay: Math.min(index, 6) * 55,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [reduceMotion, index, entrance]);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      setDisplayValue(value);
+      return;
+    }
+    const raw = typeof value === 'number' ? String(value) : String(value ?? '');
+    const isCurrency = raw.trim().startsWith('₹');
+    const numericMatch = raw.replace(/,/g, '').match(/^-?₹?\s*(-?\d+(?:\.\d+)?)$/);
+    const target = typeof value === 'number' ? value : (numericMatch ? Number(numericMatch[1]) : NaN);
+    if (!Number.isFinite(target) || target === 0) {
+      setDisplayValue(value);
+      return;
+    }
+    let frameId = null;
+    const duration = 480;
+    const start = Date.now();
+    const tick = () => {
+      const elapsed = Date.now() - start;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = Math.round(target * eased);
+      if (progress >= 1) {
+        setDisplayValue(value);
+        return;
+      }
+      setDisplayValue(isCurrency ? money(current) : current);
+      if (typeof requestAnimationFrame === 'function') {
+        frameId = requestAnimationFrame(tick);
+      } else {
+        frameId = setTimeout(tick, 16);
+      }
+    };
+    tick();
+    return () => {
+      if (frameId !== null) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameId);
+        else clearTimeout(frameId);
+      }
+    };
+  }, [value, reduceMotion]);
+
+  const translateY = entrance.interpolate({ inputRange: [0, 1], outputRange: [12, 0] });
   return (
-    <View
+    <Animated.View
       {...(Platform.OS === 'web' ? {
         onPointerEnter: () => setHovered(true),
         onPointerLeave: () => setHovered(false),
@@ -1844,20 +2178,301 @@ function Metric({ label, value, detail, tone = 'blue' }) {
       style={[
         styles.metric,
         styles[`metric_${tone}`],
+        !reduceMotion && { opacity: entrance, transform: [{ translateY }] },
         !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
         hovered && !reduceMotion && Platform.OS === 'web' && styles.metricHover,
       ]}
     >
       <View style={[styles.metricMark, styles[`mark_${tone}`]]} />
       <Text style={[styles.metricLabel, styles[`metricLabel_${tone}`]]}>{label}</Text>
-      <Text style={[styles.metricValue, styles[`metricValue_${tone}`]]}>{value}</Text>
+      <Text style={[styles.metricValue, styles[`metricValue_${tone}`]]}>{displayValue}</Text>
       <Text style={[styles.metricDetail, styles[`metricDetail_${tone}`]]}>{detail}</Text>
+    </Animated.View>
+  );
+}
+
+function Empty({ text, icon = '◌' }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const anim = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anim.setValue(1);
+      return;
+    }
+    anim.setValue(0);
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [text, reduceMotion, anim]);
+
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [6, 0] });
+  return (
+    <Animated.View style={[styles.empty, !reduceMotion && { opacity: anim, transform: [{ translateY }] }]}>
+      <View style={styles.emptyIconWrap}><Text style={styles.emptyIcon}>{icon}</Text></View>
+      <Text style={styles.emptyText}>{text}</Text>
+    </Animated.View>
+  );
+}
+
+function CinematicLoginBackdrop({ isDark }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const driftA = useRef(new Animated.Value(0)).current;
+  const driftB = useRef(new Animated.Value(0)).current;
+  const particleAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) return;
+    const loopA = Animated.loop(
+      Animated.sequence([
+        Animated.timing(driftA, { toValue: 1, duration: 7500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(driftA, { toValue: 0, duration: 7500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    const loopB = Animated.loop(
+      Animated.sequence([
+        Animated.timing(driftB, { toValue: 1, duration: 9200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(driftB, { toValue: 0, duration: 9200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    const loopP = Animated.loop(
+      Animated.timing(particleAnim, { toValue: 1, duration: 8000, easing: Easing.linear, useNativeDriver: true }),
+    );
+    loopA.start();
+    loopB.start();
+    loopP.start();
+    return () => {
+      loopA.stop();
+      loopB.stop();
+      loopP.stop();
+    };
+  }, [reduceMotion, driftA, driftB, particleAnim]);
+
+  if (reduceMotion) return null;
+
+  const orbATranslateX = driftA.interpolate({ inputRange: [0, 1], outputRange: [-18, 22] });
+  const orbATranslateY = driftA.interpolate({ inputRange: [0, 1], outputRange: [-12, 16] });
+  const orbBTranslateX = driftB.interpolate({ inputRange: [0, 1], outputRange: [20, -24] });
+  const orbBTranslateY = driftB.interpolate({ inputRange: [0, 1], outputRange: [14, -18] });
+  const particles = [
+    { left: '14%', top: '26%', size: 4, delay: 0 },
+    { left: '32%', top: '62%', size: 3, delay: 0.2 },
+    { left: '48%', top: '34%', size: 5, delay: 0.4 },
+    { left: '61%', top: '72%', size: 3, delay: 0.6 },
+    { left: '78%', top: '22%', size: 4, delay: 0.15 },
+    { left: '88%', top: '58%', size: 3, delay: 0.5 },
+  ];
+
+  return (
+    <View pointerEvents="none" style={styles.cinematicBackdrop}>
+      <Animated.View
+        style={[
+          styles.auroraOrbCyan,
+          !isDark && styles.auroraOrbCyanLight,
+          { transform: [{ translateX: orbATranslateX }, { translateY: orbATranslateY }] },
+        ]}
+      />
+      <Animated.View
+        style={[
+          styles.auroraOrbViolet,
+          !isDark && styles.auroraOrbVioletLight,
+          { transform: [{ translateX: orbBTranslateX }, { translateY: orbBTranslateY }] },
+        ]}
+      />
+      {particles.map((p, idx) => {
+        const y = particleAnim.interpolate({ inputRange: [0, 1], outputRange: [14, -26] });
+        const op = particleAnim.interpolate({ inputRange: [0, 0.2, 0.8, 1], outputRange: [0, isDark ? 0.35 : 0.22, isDark ? 0.35 : 0.22, 0] });
+        return (
+          <Animated.View
+            key={idx}
+            style={[
+              styles.floatingParticle,
+              !isDark && styles.floatingParticleLight,
+              { left: p.left, top: p.top, width: p.size, height: p.size, borderRadius: p.size / 2, opacity: op, transform: [{ translateY: y }] },
+            ]}
+          />
+        );
+      })}
     </View>
   );
 }
 
-function Empty({ text }) {
-  return <View style={styles.empty}><Text style={styles.emptyText}>{text}</Text></View>;
+function LoginPrinterUnit({ isDark }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const sheetAnim = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const beamAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      sheetAnim.setValue(1);
+      return;
+    }
+    sheetAnim.setValue(0);
+    Animated.timing(sheetAnim, {
+      toValue: 1,
+      duration: 850,
+      delay: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+    const beamLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(beamAnim, { toValue: 1, duration: 2200, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+        Animated.timing(beamAnim, { toValue: 0, duration: 2200, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+      ]),
+    );
+    beamLoop.start();
+    return () => beamLoop.stop();
+  }, [reduceMotion, sheetAnim, beamAnim]);
+
+  const sheetTranslateY = sheetAnim.interpolate({ inputRange: [0, 1], outputRange: [-22, 0] });
+  const beamTranslateX = beamAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 210] });
+
+  return (
+    <View pointerEvents="none" style={[styles.miniPrinterWrap, !isDark && styles.miniPrinterWrapLight]}>
+      <View style={[styles.miniPrinterSlot, !isDark && styles.miniPrinterSlotLight]}>
+        <View style={styles.miniPrinterStatusDot} />
+        <View style={styles.miniPrinterAperture} />
+        {!reduceMotion && <Animated.View style={[styles.miniPrinterCyanBeam, { transform: [{ translateX: beamTranslateX }] }]} />}
+      </View>
+      <View style={styles.miniPrinterSheetMask}>
+        <Animated.View
+          style={[
+            styles.miniPrinterSheet,
+            !isDark && styles.miniPrinterSheetLight,
+            !reduceMotion && { opacity: sheetAnim, transform: [{ translateY: sheetTranslateY }] },
+          ]}
+        >
+          <View style={styles.miniSheetCmykRow}>
+            <View style={[styles.miniCmykDot, { backgroundColor: '#00B8E8' }]} />
+            <View style={[styles.miniCmykDot, { backgroundColor: '#E52A91' }]} />
+            <View style={[styles.miniCmykDot, { backgroundColor: '#F6D72F' }]} />
+            <View style={[styles.miniCmykDot, { backgroundColor: '#1E293B' }]} />
+          </View>
+          <Text style={styles.miniSheetBrand}>GUPTHA OFFSET PRINTERS</Text>
+          <Text style={styles.miniSheetSub}>ENTERPRISE HRMS PORTAL</Text>
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+function AnimatedLoginCard({ isDark, wide, children }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const entrance = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
+  const glowAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      entrance.setValue(1);
+      return;
+    }
+    entrance.setValue(0);
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+    const glowLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(glowAnim, { toValue: 1, duration: 2200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(glowAnim, { toValue: 0, duration: 2200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    glowLoop.start();
+    return () => glowLoop.stop();
+  }, [reduceMotion, entrance, glowAnim]);
+
+  const translateY = entrance.interpolate({ inputRange: [0, 1], outputRange: [16, 0] });
+  const scale = entrance.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] });
+  const rotateX = entrance.interpolate({ inputRange: [0, 1], outputRange: ['4deg', '0deg'] });
+  const glowOpacity = glowAnim.interpolate({ inputRange: [0, 1], outputRange: [0.28, 0.72] });
+
+  return (
+    <Animated.View
+      style={[
+        styles.animatedLoginCardShell,
+        !reduceMotion && { opacity: entrance, transform: [{ perspective: 1000 }, { translateY }, { scale }, { rotateX }] },
+      ]}
+    >
+      {!reduceMotion && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.animatedLoginBorderGlow,
+            !isDark && styles.animatedLoginBorderGlowLight,
+            { opacity: glowOpacity },
+          ]}
+        />
+      )}
+      <View
+        style={[
+          styles.animatedLoginCard,
+          !isDark && styles.animatedLoginCardLight,
+          wide ? styles.animatedLoginCardWide : styles.animatedLoginCardCompact,
+          Platform.OS === 'web' && { backdropFilter: 'blur(22px)', WebkitBackdropFilter: 'blur(22px)' },
+        ]}
+      >
+        {children}
+      </View>
+    </Animated.View>
+  );
+}
+
+function ShimmerLoginButton({ title, onPress, disabled = false }) {
+  const { styles } = React.useContext(ThemeContext);
+  const reduceMotion = React.useContext(MotionContext);
+  const [hovered, setHovered] = useState(false);
+  const shimmerAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reduceMotion || disabled) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shimmerAnim, { toValue: 1, duration: 1300, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+        Animated.delay(2400),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [reduceMotion, disabled, shimmerAnim]);
+
+  const shimmerX = shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-160, 420] });
+
+  return (
+    <Pressable
+      disabled={disabled}
+      onPress={onPress}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      style={({ pressed }) => [
+        styles.loginButton,
+        Platform.OS === 'web' && styles.loginButtonGradientWeb,
+        !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
+        hovered && !reduceMotion && Platform.OS === 'web' && !disabled && styles.loginButtonHover,
+        pressed && !reduceMotion && !disabled && styles.buttonPressed,
+        disabled && styles.buttonDisabled,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+    >
+      {!reduceMotion && !disabled && (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.loginButtonShimmer, { transform: [{ translateX: shimmerX }, { skewX: '-22deg' }] }]}
+        />
+      )}
+      <Text style={styles.loginButtonText}>{disabled ? 'Signing in...' : title}</Text>
+    </Pressable>
+  );
 }
 
 function App() {
@@ -1907,10 +2522,23 @@ function App() {
   const rolledAttendanceDate = useRef(null);
   const [audit, setAudit] = useState(savedWorkspace ? savedWorkspace.audit : [{ id: id(), message: 'Workspace created with 0 admin teams and 0 employees.', actor: 'System', time: 'Today' }]);
   const [user, setUser] = useState(null);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => (Platform.OS === 'web' && typeof window !== 'undefined' ? window.localStorage.getItem('hrms-login-remembered-email') || '' : ''));
   const [password, setPassword] = useState('');
+  const [rememberLogin, setRememberLogin] = useState(() => (Platform.OS === 'web' && typeof window !== 'undefined' ? Boolean(window.localStorage.getItem('hrms-login-remembered-email')) : false));
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [focusedLoginField, setFocusedLoginField] = useState('');
+  const [loginTheme, setLoginTheme] = useState(() => (Platform.OS === 'web' && typeof window !== 'undefined' ? window.localStorage.getItem('hrms-login-theme') || 'dark' : 'dark'));
+  const isDark = loginTheme !== 'light';
+  const COLORS = isDark ? DARK_COLORS : LIGHT_COLORS;
+  const styles = React.useMemo(() => createStyles(COLORS, isDark), [isDark]);
+  const toggleLoginTheme = () => {
+    const next = isDark ? 'light' : 'dark';
+    setLoginTheme(next);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.localStorage.setItem('hrms-login-theme', next);
+    }
+  };
   const [tab, setTab] = useState('Admins');
   const [modal, setModal] = useState(null);
   const [feedback, setFeedback] = useState(null);
@@ -1942,6 +2570,15 @@ function App() {
   const employeeImportCommittedRef = useRef(false);
   const contentScrollRef = useRef(null);
   const [hoveredTab, setHoveredTab] = useState(null);
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (rememberLogin && email.trim()) window.localStorage.setItem('hrms-login-remembered-email', email.trim());
+      else window.localStorage.removeItem('hrms-login-remembered-email');
+    }
+  }, [rememberLogin, email]);
 
   useEffect(() => {
     const timer = setInterval(() => setLiveDate(localDateKey()), 60000);
@@ -2034,6 +2671,18 @@ function App() {
       && !!(hasAttendanceAccess && ownAdmin && ownAdmin.employeeIds.includes(employeeId));
   };
 
+  const dismissToast = () => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  };
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
   const notify = (message, requestedType) => {
     const text = String(message || 'The action could not be completed.');
     const type = requestedType || (
@@ -2051,6 +2700,15 @@ function App() {
       error: 'Action failed',
       information: 'Information',
     };
+    if (user) {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToast({ id: id(), type, title: titles[type] || titles.information, message: text });
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, 3600);
+      return;
+    }
     setFeedback({ type, title: titles[type] || titles.information, message: text, actionLabel: 'Close' });
   };
 
@@ -2800,7 +3458,9 @@ function App() {
       `This permanently deletes ${employee.name}'s profile, attendance, leave, salary, payment, loan, and audit data. This cannot be undone.`,
       'Delete permanently',
       () => {
-        setEmployees((current) => current.filter((item) => item.id !== employee.id));
+        const remainingEmployees = employees.filter((item) => item.id !== employee.id);
+        setEmployees(remainingEmployees);
+        if (remainingEmployees.length === 0) setNextEmployeeSeq(1);
         setAdmins((current) => current.map((admin) => ({
           ...admin,
           employeeIds: (Array.isArray(admin.employeeIds) ? admin.employeeIds : []).filter((employeeId) => employeeId !== employee.id),
@@ -2992,10 +3652,8 @@ function App() {
     savingEmployeeRef.current = true;
     try {
       const deductions = demoPayrollDeductions(15000);
-      const usedCodes = new Set(employees.map((item) => String(item.employeeCode || '').trim().toUpperCase()).filter(Boolean));
-      let seq = Math.max(nextEmployeeSeq, ...employees.map((item) => employeeCodeNumber(item.employeeCode) + 1));
-      while (usedCodes.has(formatEmployeeCode(seq))) seq += 1;
-      const employeeCode = formatEmployeeCode(seq);
+      const employeeCode = nextAvailableEmployeeCode(employees);
+      const seq = employeeCodeNumber(employeeCode);
       const employee = {
         id: id(), employeeCode, ...info, accountStatus: 'active',
         title: jobTitle, department, adminId: activeAdmins[0]?.id || null,
@@ -3203,7 +3861,7 @@ function App() {
     if (!employeesToAdd.length) return notify('No new employee records are available to import.');
     employeeImportCommittedRef.current = true;
     const usedCodes = new Set(employees.map((item) => String(item.employeeCode || '').trim().toUpperCase()).filter(Boolean));
-    let seq = Math.max(nextEmployeeSeq, ...employees.map((item) => employeeCodeNumber(item.employeeCode) + 1));
+    let seq = 1;
     const codedEmployees = employeesToAdd.map((employee) => {
       while (usedCodes.has(formatEmployeeCode(seq))) seq += 1;
       const employeeCode = formatEmployeeCode(seq);
@@ -3993,55 +4651,178 @@ function App() {
   };
 
   if (!user) {
+    const loginFeatures = [
+      { key: 'speed', icon: '◷', iconColor: isDark ? '#67E8F9' : '#0891B2', title: 'Fast & Reliable' },
+      { key: 'eco', icon: '🌿', iconColor: isDark ? '#6EE7B7' : '#059669', title: 'Eco-Friendly' },
+    ];
     return (
-      <MotionContext.Provider value={reduceMotion}>
-        <View style={styles.loginPage}>
-          <StatusBar barStyle="dark-content" />
-          <ScrollView style={styles.loginPageScroll} contentContainerStyle={styles.loginPageContent} keyboardShouldPersistTaps="handled">
-            <View style={[styles.loginShell, wide && styles.loginShellWide]}>
-              <View style={[styles.loginShowcase, wide && styles.loginShowcaseWide]}>
-                <View style={styles.loginShowcaseOrbLarge} />
-                <View style={styles.loginShowcaseOrbSmall} />
-                <View style={styles.loginBrandRow}>
-                  <Image
-                    source={require('./assets/guptha-offset-printers-logo.png')}
-                    style={[styles.loginBrandLogo, !wide && styles.loginBrandLogoCompact]}
-                    resizeMode="contain"
-                    accessibilityLabel="Guptha Offset Printers logo"
-                  />
+      <ThemeContext.Provider value={{ colors: COLORS, styles, isDark }}>
+        <MotionContext.Provider value={reduceMotion}>
+          <ImageBackground
+            source={isDark ? require('./assets/login-bg.jpg') : require('./assets/login-bg-light.jpg')}
+            resizeMode="cover"
+            style={[styles.animatedLoginPage, !isDark && styles.animatedLoginPageLight]}
+            imageStyle={[styles.animatedLoginBgImage, !isDark && styles.animatedLoginBgImageLight]}
+          >
+            <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+            <View pointerEvents="none" style={[styles.loginBgOverlay, !isDark && styles.loginBgOverlayLight]} />
+            <CinematicLoginBackdrop isDark={isDark} />
+            <ScrollView
+              style={styles.loginPageScroll}
+              contentContainerStyle={[styles.animatedLoginScrollContent, !wide && styles.animatedLoginScrollContentCompact]}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Top Header */}
+              <View style={[styles.loginHeaderBar, !wide && styles.loginHeaderBarCompact]}>
+                <View style={{ flex: 1 }} />
+                <Pressable
+                  onPress={toggleLoginTheme}
+                  style={({ pressed }) => [
+                    styles.loginNavMoonWrap,
+                    !isDark && styles.loginNavMoonWrapLight,
+                    !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
+                    pressed && styles.buttonPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                >
+                  <Text style={[styles.loginNavMoon, !isDark && styles.loginNavMoonLight]}>{isDark ? '☾' : '☀'}</Text>
+                </Pressable>
+              </View>
+
+              {/* Main Split Content */}
+              <View style={[styles.loginMainGrid, wide ? styles.loginMainGridWide : styles.loginMainGridCompact]}>
+                {/* Left Logo & Feature Cards */}
+                <View style={[styles.printerShowcase, wide ? styles.printerShowcaseWide : styles.printerShowcaseCompact]}>
+                  <View style={[styles.loginLogoWrap, !isDark && styles.loginLogoWrapLight, !wide && styles.loginLogoWrapCompact]}>
+                    <Image
+                      source={require('./assets/guptha-logo.png')}
+                      resizeMode="contain"
+                      style={[styles.loginBrandLogoImg, !wide && styles.loginBrandLogoImgCompact]}
+                      accessibilityLabel="Guptha Offset Printers"
+                    />
+                  </View>
+
+                  <LoginPrinterUnit isDark={isDark} />
+
+                  <View style={[styles.printerFeatureRow, !wide && styles.printerFeatureRowCompact]}>
+                    {loginFeatures.map((item) => (
+                      <View
+                        key={item.key}
+                        style={[
+                          styles.printerFeatureCard,
+                          !isDark && styles.printerFeatureCardLight,
+                          !wide && styles.printerFeatureCardCompact,
+                        ]}
+                      >
+                        <View style={[styles.printerFeatureIconWrap, !isDark && styles.printerFeatureIconWrapLight]}>
+                          <Text style={[styles.printerFeatureIcon, { color: item.iconColor }]}>{item.icon}</Text>
+                        </View>
+                        <Text style={[styles.printerFeatureLabel, !isDark && styles.printerFeatureLabelLight]}>{item.title}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </View>
-                {wide ? <View style={styles.loginShowcaseCopyBlock}>
-                  <Text style={styles.loginShowcaseEyebrow}>PEOPLE-FIRST OPERATIONS</Text>
-                  <Text style={styles.loginShowcaseTitle}>Your people. Your workplace. In sync.</Text>
-                  <Text style={styles.loginShowcaseCopy}>A clear, connected workspace for attendance, employee records, and payroll.</Text>
-                </View> : <View style={styles.loginShowcaseCopyBlock}>
-                  <Text style={styles.loginShowcaseTitleCompact}>People operations, made simpler.</Text>
-                  <Text style={styles.loginShowcaseCopy}>Sign in to your organisation workspace.</Text>
-                </View>}
-                {wide && <View style={styles.loginShowcaseFoot}><View style={styles.loginShowcaseDot} /><Text style={styles.loginShowcaseFootText}>Role-based workspace access</Text></View>}
+
+                {/* Right Column: HRMS Log In Banner + Glassmorphic Login Card */}
+                <View style={[styles.loginRightColumn, wide ? styles.loginRightColumnWide : styles.loginRightColumnCompact]}>
+                  <View style={styles.hrmsLoginBanner}>
+                    <View style={styles.hrmsLoginTitleRow}>
+                      <Text style={[styles.hrmsLoginTitlePrimary, !isDark && styles.hrmsLoginTitlePrimaryLight]}>HRMS </Text>
+                      <Text style={[styles.hrmsLoginTitleAccent, !isDark && styles.hrmsLoginTitleAccentLight]}>LOG IN</Text>
+                    </View>
+                    <View style={[styles.hrmsLoginAccentBar, Platform.OS === 'web' && styles.hrmsLoginAccentBarWeb]} />
+                  </View>
+
+                  <AnimatedLoginCard isDark={isDark} wide={wide}>
+                    <Text style={[styles.animatedLoginTitle, !isDark && styles.animatedLoginTitleLight]}>Welcome Back</Text>
+                    <Text style={[styles.animatedLoginLead, !isDark && styles.animatedLoginLeadLight]}>Sign in to your account</Text>
+
+                    <View
+                      style={[
+                        styles.darkInputGroup,
+                        !isDark && styles.lightInputGroup,
+                        !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
+                        focusedLoginField === 'email' && (isDark ? styles.loginInputFocusedDark : styles.loginInputFocusedLight),
+                      ]}
+                    >
+                      <Text style={[styles.darkInputLeadingIcon, !isDark && styles.lightInputIcon]}>✉</Text>
+                      <TextInput
+                        value={email}
+                        onChangeText={(value) => setEmail(sanitizeEmailInput(value))}
+                        onFocus={() => setFocusedLoginField('email')}
+                        onBlur={() => setFocusedLoginField((current) => current === 'email' ? '' : current)}
+                        placeholder="Email Address"
+                        placeholderTextColor={isDark ? '#8EA3C3' : '#64748B'}
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={[styles.darkGlassInput, !isDark && styles.lightGlassInput]}
+                        returnKeyType="next"
+                      />
+                    </View>
+
+                    <View
+                      style={[
+                        styles.darkInputGroup,
+                        !isDark && styles.lightInputGroup,
+                        !reduceMotion && Platform.OS === 'web' && styles.motionTransition,
+                        focusedLoginField === 'password' && (isDark ? styles.loginInputFocusedDark : styles.loginInputFocusedLight),
+                      ]}
+                    >
+                      <Text style={[styles.darkInputLeadingIcon, !isDark && styles.lightInputIcon]}>🔒</Text>
+                      <TextInput
+                        value={password}
+                        onChangeText={setPassword}
+                        onFocus={() => setFocusedLoginField('password')}
+                        onBlur={() => setFocusedLoginField((current) => current === 'password' ? '' : current)}
+                        placeholder="Password"
+                        placeholderTextColor={isDark ? '#8EA3C3' : '#64748B'}
+                        secureTextEntry={!showLoginPassword}
+                        style={[styles.darkGlassInput, !isDark && styles.lightGlassInput]}
+                        returnKeyType="done"
+                        onSubmitEditing={signIn}
+                      />
+                      <Pressable
+                        onPress={() => setShowLoginPassword((current) => !current)}
+                        style={styles.darkInputTrailingBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={showLoginPassword ? 'Hide password' : 'Show password'}
+                      >
+                        <Text style={[styles.darkInputTrailingIcon, !isDark && styles.lightInputIcon]}>{showLoginPassword ? '🙈' : '👁'}</Text>
+                      </Pressable>
+                    </View>
+
+                    <View style={styles.loginOptionsRow}>
+                      <Pressable
+                        onPress={() => setRememberLogin((current) => !current)}
+                        style={styles.rememberOption}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: rememberLogin }}
+                      >
+                        <View style={[styles.rememberBox, !isDark && styles.rememberBoxLight, rememberLogin && styles.rememberBoxChecked]}>
+                          {rememberLogin && <Text style={styles.rememberTick}>✓</Text>}
+                        </View>
+                        <Text style={[styles.rememberLabel, !isDark && styles.rememberLabelLight]}>Remember me</Text>
+                      </Pressable>
+                      <Pressable onPress={() => notify('Please contact your Super Admin to reset your password.')} accessibilityRole="button">
+                        <Text style={[styles.forgotPasswordText, !isDark && styles.forgotPasswordTextLight]}>Forgot Password?</Text>
+                      </Pressable>
+                    </View>
+
+                    {!!loginError && <Text style={[styles.darkLoginError, !isDark && styles.lightLoginError]}>{loginError}</Text>}
+
+                    <ShimmerLoginButton title="Login  →" onPress={signIn} />
+                  </AnimatedLoginCard>
+                </View>
               </View>
-              <View style={[styles.loginCard, wide && styles.loginCardWide]}>
-                <Text style={styles.loginEyebrow}>WORKSPACE ACCESS</Text>
-                <Text style={styles.loginTitle}>Sign in to Guptha Offset Printers</Text>
-                <Text style={styles.loginLead}>Use your Super Admin or Admin credentials.</Text>
-                <Field label="Work email" value={email} onChangeText={(value) => setEmail(sanitizeEmailInput(value))} placeholder="you@company.com" keyboardType="email-address" />
-                <Field
-                  label="Password"
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="Enter your password"
-                  secureTextEntry={!showLoginPassword}
-                  trailingAction={<Pressable onPress={() => setShowLoginPassword((current) => !current)} style={styles.passwordVisibility} accessibilityRole="button" accessibilityLabel={showLoginPassword ? 'Hide password' : 'Show password'}><Text style={styles.passwordVisibilityText}>{showLoginPassword ? 'Hide' : 'Show'}</Text></Pressable>}
-                />
-                {!!loginError && <Text style={styles.loginError}>{loginError}</Text>}
-                <Button title="Sign in" onPress={signIn} />
-                <Text style={styles.loginSecurity}>Only active Super Admin and Admin accounts can sign in. Employee sign-in is unavailable.</Text>
-                <Text style={styles.prototypeNote}>Prototype: workspace data is stored in this browser; access is not server-enforced.</Text>
-              </View>
-            </View>
-          </ScrollView>
-        </View>
-      </MotionContext.Provider>
+            </ScrollView>
+            <Modal visible={!!feedback} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={dismissFeedback}>
+              <InAppDialog dialog={feedback} busy={feedbackBusy} onDismiss={dismissFeedback} onAction={handleFeedbackAction} />
+            </Modal>
+          </ImageBackground>
+        </MotionContext.Provider>
+      </ThemeContext.Provider>
     );
   }
 
@@ -4055,33 +4836,51 @@ function App() {
       <SectionTitle title={`Good ${new Date().getHours() < 12 ? 'morning' : 'afternoon'}, ${user.name.split(' ')[0]}`} subtitle={isSuper ? 'Here is what is happening across your organisation.' : 'Your team and priorities at a glance.'} />
       <View style={styles.metrics}>
         {hasAttendanceAccess && <>
-          <Metric label="ASSIGNED TEAM" value={visibleEmployees.length} detail="attendance access" />
-          <Metric label="PRESENT TODAY" value={visibleEmployees.filter((employee) => employee.attendance === 'Present').length} detail={attendanceDateLabel} tone="green" />
-          <Metric label="NEEDS ATTENTION" value={visibleEmployees.filter((employee) => employee.attendance !== 'Present').length} detail="attendance status" tone="amber" />
+          <Metric index={0} label="ASSIGNED TEAM" value={visibleEmployees.length} detail="attendance access" />
+          <Metric index={1} label="PRESENT TODAY" value={visibleEmployees.filter((employee) => employee.attendance === 'Present').length} detail={attendanceDateLabel} tone="green" />
+          <Metric index={2} label="NEEDS ATTENTION" value={visibleEmployees.filter((employee) => employee.attendance !== 'Present').length} detail="attendance status" tone="amber" />
         </>}
         {hasPayrollAccess && <>
-          {!hasAttendanceAccess && <Metric label="ASSIGNED TEAM" value={visibleEmployees.length} detail="payroll access" />}
-          <Metric label="PAYMENTS PENDING" value={visibleEmployees.filter((employee) => !employee.paid).length} detail={payrollMonth} tone="amber" />
-          <Metric label="TEAM NET PAYROLL" value={money(visibleEmployees.reduce((sum, employee) => sum + netSalary(employee, payrollMonth), 0))} detail="assigned employees" tone="blue" />
+          {!hasAttendanceAccess && <Metric index={0} label="ASSIGNED TEAM" value={visibleEmployees.length} detail="payroll access" />}
+          <Metric index={3} label="PAYMENTS PENDING" value={visibleEmployees.filter((employee) => !employee.paid).length} detail={payrollMonth} tone="amber" />
+          <Metric index={4} label="TEAM NET PAYROLL" value={money(visibleEmployees.reduce((sum, employee) => sum + netSalary(employee, payrollMonth), 0))} detail="assigned employees" tone="blue" />
         </>}
-        {hasLoanAccess && <Metric label="TEAM LOAN BALANCE" value={money(loanBalanceTotal)} detail="assigned employees and your account" tone="amber" />}
+        {hasLoanAccess && <Metric index={5} label="TEAM LOAN BALANCE" value={money(loanBalanceTotal)} detail="assigned employees and your account" tone="amber" />}
       </View>
       {hasAttendanceAccess && <View style={styles.dashboardColumns}>
         <View style={[styles.panel, styles.growPanel]}>
           <SectionTitle title="My team attendance" subtitle={`Daily attendance status · ${attendanceDateLabel}`} />
-          <View style={styles.dataTable}>
-            <View style={styles.tableHeader}><Text style={[styles.th, { flex: 2 }]}>EMPLOYEE</Text><Text style={styles.th}>STATUS</Text><Text style={styles.th}>PUNCH IN</Text></View>
-            {visibleEmployees.slice(0, 5).map((employee) => <View key={employee.id} style={styles.tableRow}><Text style={[styles.tdStrong, { flex: 2 }]}>{employee.name} · {displayEmployeeId(employee)}</Text><View style={styles.tableCell}><Badge tone={attendanceTone(employee.attendance)}>{employee.attendance}</Badge></View><Text style={styles.td}>{employee.punchIn}</Text></View>)}
-          </View>
+          {visibleEmployees.length > 0 && (
+            <AnimatedProgressBar
+              label="Attendance completion"
+              progress={visibleEmployees.filter((employee) => employee.attendance === 'Present').length / visibleEmployees.length}
+              tone="green"
+            />
+          )}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={[styles.dataTable, { minWidth: 420 }]}>
+              <View style={styles.tableHeader}><Text style={[styles.th, { flex: 2 }]}>EMPLOYEE</Text><Text style={styles.th}>STATUS</Text><Text style={styles.th}>PUNCH IN</Text></View>
+              {visibleEmployees.slice(0, 5).map((employee) => <HoverTableRow key={employee.id}><Text style={[styles.tdStrong, { flex: 2 }]}>{employee.name} · {displayEmployeeId(employee)}</Text><View style={styles.tableCell}><Badge tone={attendanceTone(employee.attendance)}>{employee.attendance}</Badge></View><Text style={styles.td}>{employee.punchIn}</Text></HoverTableRow>)}
+            </View>
+          </ScrollView>
           <Button title="View team attendance" variant="soft" small onPress={() => setTab('Attendance Management')} />
         </View>
       </View>}
       {hasPayrollAccess && <View style={styles.panel}>
         <SectionTitle title="Assigned team payroll" subtitle="Payroll status for your assigned employees." />
-        <View style={styles.dataTable}>
-          <View style={styles.tableHeader}><Text style={[styles.th, { flex: 2 }]}>EMPLOYEE</Text><Text style={styles.th}>NET PAY</Text><Text style={styles.th}>PAYMENT</Text></View>
-          {visibleEmployees.slice(0, 5).map((employee) => <View key={employee.id} style={styles.tableRow}><Text style={[styles.tdStrong, { flex: 2 }]}>{employee.name} · {displayEmployeeId(employee)}</Text><Text style={styles.tdStrong}>{money(netSalary(employee, payrollMonth))}</Text><View style={styles.tableCell}><Badge tone={employee.paid ? 'green' : 'amber'}>{employee.paid ? 'Paid' : 'Pending'}</Badge></View></View>)}
-        </View>
+        {visibleEmployees.length > 0 && (
+          <AnimatedProgressBar
+            label="Payroll paid progress"
+            progress={visibleEmployees.filter((employee) => employee.paid).length / visibleEmployees.length}
+            tone="blue"
+          />
+        )}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={[styles.dataTable, { minWidth: 420 }]}>
+            <View style={styles.tableHeader}><Text style={[styles.th, { flex: 2 }]}>EMPLOYEE</Text><Text style={styles.th}>NET PAY</Text><Text style={styles.th}>PAYMENT</Text></View>
+            {visibleEmployees.slice(0, 5).map((employee) => <HoverTableRow key={employee.id}><Text style={[styles.tdStrong, { flex: 2 }]}>{employee.name} · {displayEmployeeId(employee)}</Text><Text style={styles.tdStrong}>{money(netSalary(employee, payrollMonth))}</Text><View style={styles.tableCell}><Badge tone={employee.paid ? 'green' : 'amber'}>{employee.paid ? 'Paid' : 'Pending'}</Badge></View></HoverTableRow>)}
+          </View>
+        </ScrollView>
         <View style={styles.rowActions}>
           <Button title="View payroll management" variant="soft" small onPress={() => setTab('Payroll Management')} />
           {hasLoanAccess && <Button title="View loan management" variant="outline" small onPress={() => setTab('Loan Management')} />}
@@ -4116,9 +4915,9 @@ function App() {
         </View>)}
       </View>}
       <View style={styles.metrics}>
-        <Metric label="ACTIVE ADMINS" value={activeAdmins.length} detail="Super Admin managed" />
-        <Metric label="TEAM ASSIGNMENTS" value={activeAdmins.reduce((sum, admin) => sum + admin.employeeIds.filter((employeeId) => activeEmployees.some((employee) => employee.id === employeeId)).length, 0)} detail="active employee assignments" tone="green" />
-        <Metric label="ADMIN PAYMENTS PENDING" value={activeAdmins.filter((admin) => !admin.paid).length} detail={payrollMonth} tone="amber" />
+        <Metric index={0} label="ACTIVE ADMINS" value={activeAdmins.length} detail="Super Admin managed" />
+        <Metric index={1} label="TEAM ASSIGNMENTS" value={activeAdmins.reduce((sum, admin) => sum + admin.employeeIds.filter((employeeId) => activeEmployees.some((employee) => employee.id === employeeId)).length, 0)} detail="active employee assignments" tone="green" />
+        <Metric index={2} label="ADMIN PAYMENTS PENDING" value={activeAdmins.filter((admin) => !admin.paid).length} detail={payrollMonth} tone="amber" />
       </View>
       {isSuper && <View style={styles.panel}>
         <SectionTitle title="Admin attendance" action={<Button title="Sync biometric" variant="outline" small onPress={() => showModal('biometricSync', { endpoint: biometricEndpoint, token: biometricToken })} />} />
@@ -4139,7 +4938,7 @@ function App() {
                 <Text style={styles.th}>LEAVES*</Text>
                 <Text style={[styles.th, { flex: 4 }]}>ACTIONS</Text>
               </View>
-              {activeAdmins.map((admin) => <View key={`attendance-${admin.id}`} style={styles.tableRow}>
+              {activeAdmins.map((admin) => <HoverTableRow key={`attendance-${admin.id}`}>
                 <View style={{ flex: 1.4 }}><Text style={styles.tdStrong}>{admin.name}</Text><Text style={styles.tdSmall}>{admin.title}</Text></View>
                 <View style={[styles.tableCell, { flex: 1.1 }]}><Badge tone={attendanceTone(admin.attendance || 'Not recorded')}>{admin.attendance || 'Not recorded'}</Badge></View>
                 <Text style={styles.td}>{admin.punchIn || '—'}</Text>
@@ -4163,7 +4962,7 @@ function App() {
                   {['Present', 'Late'].includes(admin.attendance) && <Button title="Lunch out" variant="outline" small onPress={() => recordAdminLunchPunch(admin.id, 'out')} />}
                   {['Present', 'Late'].includes(admin.attendance) && <Button title="Lunch in" variant="outline" small onPress={() => recordAdminLunchPunch(admin.id, 'in')} />}
                 </View>
-              </View>)}
+              </HoverTableRow>)}
             </View>
           </View>
         </ScrollView>
@@ -4293,26 +5092,28 @@ function App() {
           <Text style={styles.calendarMonth}>{attendanceCalendarMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })}</Text>
           <Button title="Next" variant="outline" small onPress={() => changeAttendanceCalendarMonth(1)} />
         </View>
-        <View style={styles.calendarWeek}>
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}
-        </View>
-        {weeks.map((week, weekIndex) => <View key={`admin-week-${weekIndex}`} style={styles.calendarWeek}>
-          {week.map((day, dayIndex) => {
-            if (!day) return <View key={`admin-blank-${weekIndex}-${dayIndex}`} style={[styles.calendarDay, styles.calendarBlank]} />;
-            const date = `${monthKey}-${String(day).padStart(2, '0')}`;
-            const isSunday = new Date(year, month, day).getDay() === 0;
-            const dayEvents = holidays.filter((holiday) => holiday.date === date);
-            const dayRecord = recordForDate(date);
-            return <Pressable key={date} onPress={() => setSelectedAttendanceDate(date)} style={[styles.calendarDay, isSunday && styles.calendarHoliday, dayEvents.length > 0 && styles.calendarPublicEvent, date === selectedAttendanceDate && styles.calendarSelected]}>
-              <Text style={styles.calendarDayNumber}>{day}</Text>
-              {isSunday && <Text style={styles.calendarHolidayText}>Sunday holiday</Text>}
-              {dayEvents.map((holiday) => <Text key={holiday.id} numberOfLines={1} style={styles.calendarEventText}>{holiday.category} · {holiday.name}</Text>)}
-              {dayRecord && <Text numberOfLines={1} style={styles.calendarStatusText}>{dayRecord.attendance}</Text>}
-              {!dayRecord && !isSunday && !dayEvents.length && <Text style={styles.calendarNoRecord}>No record</Text>}
-              {!dayRecord && (isSunday || dayEvents.length > 0) && <Text style={styles.calendarNoRecord}>No attendance</Text>}
-            </Pressable>;
-          })}
-        </View>)}
+        <AnimatedSection transitionKey={`admin-cal-${year}-${month}`}>
+          <View style={styles.calendarWeek}>
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}
+          </View>
+          {weeks.map((week, weekIndex) => <View key={`admin-week-${weekIndex}`} style={styles.calendarWeek}>
+            {week.map((day, dayIndex) => {
+              if (!day) return <View key={`admin-blank-${weekIndex}-${dayIndex}`} style={[styles.calendarDay, styles.calendarBlank]} />;
+              const date = `${monthKey}-${String(day).padStart(2, '0')}`;
+              const isSunday = new Date(year, month, day).getDay() === 0;
+              const dayEvents = holidays.filter((holiday) => holiday.date === date);
+              const dayRecord = recordForDate(date);
+              return <Pressable key={date} onPress={() => setSelectedAttendanceDate(date)} style={[styles.calendarDay, isSunday && styles.calendarHoliday, dayEvents.length > 0 && styles.calendarPublicEvent, date === selectedAttendanceDate && styles.calendarSelected]}>
+                <Text style={styles.calendarDayNumber}>{day}</Text>
+                {isSunday && <Text style={styles.calendarHolidayText}>Sunday holiday</Text>}
+                {dayEvents.map((holiday) => <Text key={holiday.id} numberOfLines={1} style={styles.calendarEventText}>{holiday.category} · {holiday.name}</Text>)}
+                {dayRecord && <Text numberOfLines={1} style={styles.calendarStatusText}>{dayRecord.attendance}</Text>}
+                {!dayRecord && !isSunday && !dayEvents.length && <Text style={styles.calendarNoRecord}>No record</Text>}
+                {!dayRecord && (isSunday || dayEvents.length > 0) && <Text style={styles.calendarNoRecord}>No attendance</Text>}
+              </Pressable>;
+            })}
+          </View>)}
+        </AnimatedSection>
       </View>
     </>;
   };
@@ -4353,32 +5154,34 @@ function App() {
           <Text style={styles.calendarMonth}>{attendanceCalendarMonth.toLocaleString('en-US', { month: 'long', year: 'numeric' })}</Text>
           <Button title="Next" variant="outline" small onPress={() => changeAttendanceCalendarMonth(1)} />
         </View>
-        <View style={styles.calendarWeek}>
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}
-        </View>
-        {weeks.map((week, weekIndex) => <View key={`week-${weekIndex}`} style={styles.calendarWeek}>
-          {week.map((day, dayIndex) => {
-            if (!day) return <View key={`blank-${weekIndex}-${dayIndex}`} style={[styles.calendarDay, styles.calendarBlank]} />;
-            const date = `${monthKey}-${String(day).padStart(2, '0')}`;
-            const isSunday = new Date(year, month, day).getDay() === 0;
-            const dayHolidays = holidaysForDate(date);
-            const dayRecord = recordForDate(date);
-            const displayedAttendance = dayRecord?.attendance === 'Late' || dayRecord?.attendance === 'Present'
-              ? 'Present'
-              : dayRecord?.attendance === 'Absent' ? 'Absent' : null;
-            const selected = date === selectedAttendanceDate;
-            return <Pressable key={date} onPress={() => setSelectedAttendanceDate(date)} style={[styles.calendarDay, isSunday && styles.calendarHoliday, dayHolidays.length > 0 && styles.calendarPublicEvent, selected && styles.calendarSelected]}>
-              <Text style={styles.calendarDayNumber}>{day}</Text>
-              {isSunday && <Text style={styles.calendarHolidayText}>Sunday holiday</Text>}
-              {dayHolidays.map((holiday) => <Text key={holiday.id} numberOfLines={1} style={styles.calendarEventText}>{holiday.category} · {holiday.name}</Text>)}
-              {displayedAttendance && <Text numberOfLines={1} style={styles.calendarStatusText}>{displayedAttendance}</Text>}
-              {dayRecord?.leaveType && Number(dayRecord.leaveDays) > 0 && <Text numberOfLines={1} style={styles.calendarLeaveText}>{dayRecord.leaveType} leave</Text>}
-              {Number(dayRecord?.extraLeaveDays) > 0 && <Text numberOfLines={1} style={styles.calendarLeaveText}>Extra leave · {dayRecord.extraLeaveDays}d</Text>}
-              {!dayRecord && !isSunday && !dayHolidays.length && <Text style={styles.calendarNoRecord}>No record</Text>}
-              {!dayRecord && (isSunday || dayHolidays.length > 0) && <Text style={styles.calendarNoRecord}>No attendance</Text>}
-            </Pressable>;
-          })}
-        </View>)}
+        <AnimatedSection transitionKey={`emp-cal-${year}-${month}`}>
+          <View style={styles.calendarWeek}>
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}
+          </View>
+          {weeks.map((week, weekIndex) => <View key={`week-${weekIndex}`} style={styles.calendarWeek}>
+            {week.map((day, dayIndex) => {
+              if (!day) return <View key={`blank-${weekIndex}-${dayIndex}`} style={[styles.calendarDay, styles.calendarBlank]} />;
+              const date = `${monthKey}-${String(day).padStart(2, '0')}`;
+              const isSunday = new Date(year, month, day).getDay() === 0;
+              const dayHolidays = holidaysForDate(date);
+              const dayRecord = recordForDate(date);
+              const displayedAttendance = dayRecord?.attendance === 'Late' || dayRecord?.attendance === 'Present'
+                ? 'Present'
+                : dayRecord?.attendance === 'Absent' ? 'Absent' : null;
+              const selected = date === selectedAttendanceDate;
+              return <Pressable key={date} onPress={() => setSelectedAttendanceDate(date)} style={[styles.calendarDay, isSunday && styles.calendarHoliday, dayHolidays.length > 0 && styles.calendarPublicEvent, selected && styles.calendarSelected]}>
+                <Text style={styles.calendarDayNumber}>{day}</Text>
+                {isSunday && <Text style={styles.calendarHolidayText}>Sunday holiday</Text>}
+                {dayHolidays.map((holiday) => <Text key={holiday.id} numberOfLines={1} style={styles.calendarEventText}>{holiday.category} · {holiday.name}</Text>)}
+                {displayedAttendance && <Text numberOfLines={1} style={styles.calendarStatusText}>{displayedAttendance}</Text>}
+                {dayRecord?.leaveType && Number(dayRecord.leaveDays) > 0 && <Text numberOfLines={1} style={styles.calendarLeaveText}>{dayRecord.leaveType} leave</Text>}
+                {Number(dayRecord?.extraLeaveDays) > 0 && <Text numberOfLines={1} style={styles.calendarLeaveText}>Extra leave · {dayRecord.extraLeaveDays}d</Text>}
+                {!dayRecord && !isSunday && !dayHolidays.length && <Text style={styles.calendarNoRecord}>No record</Text>}
+                {!dayRecord && (isSunday || dayHolidays.length > 0) && <Text style={styles.calendarNoRecord}>No attendance</Text>}
+              </Pressable>;
+            })}
+          </View>)}
+        </AnimatedSection>
       </View>
       <View style={styles.detailBlock}>
         <Text style={styles.detailLabel}>{selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</Text>
@@ -4413,9 +5216,9 @@ function App() {
       </Pressable>)}</View>}
       {isSuper && <TextInput value={filter} onChangeText={setFilter} placeholder="Search employees by name, email or department" placeholderTextColor={COLORS.muted} style={styles.searchInput} />}
       <View style={styles.metrics}>
-        <Metric label="ASSIGNED TEAM" value={visibleEmployees.length} detail={isSuper ? 'across all admin groups' : 'assigned employees'} />
-        <Metric label="PRESENT" value={visibleEmployees.filter((employee) => employee.attendance === 'Present').length} detail={attendanceDateLabel} tone="green" />
-        <Metric label="LEAVES · CL EXCLUDED" value={visibleEmployees.reduce((sum, employee) => sum + countedLeaveDays(employee.leaves), 0)} detail={`${visibleEmployees.reduce((sum, employee) => sum + emergencyDays(employee.leaves), 0)} emergency days`} tone="amber" />
+        <Metric index={0} label="ASSIGNED TEAM" value={visibleEmployees.length} detail={isSuper ? 'across all admin groups' : 'assigned employees'} />
+        <Metric index={1} label="PRESENT" value={visibleEmployees.filter((employee) => employee.attendance === 'Present').length} detail={attendanceDateLabel} tone="green" />
+        <Metric index={2} label="LEAVES · CL EXCLUDED" value={visibleEmployees.reduce((sum, employee) => sum + countedLeaveDays(employee.leaves), 0)} detail={`${visibleEmployees.reduce((sum, employee) => sum + emergencyDays(employee.leaves), 0)} emergency days`} tone="amber" />
       </View>
       {(isSuper || hasAttendanceAccess) && <View style={[styles.panel, showAttendanceEmployeePicker && styles.panelRaised]}>
         <SectionTitle title="Attendance reports" />
@@ -4424,23 +5227,25 @@ function App() {
             <Text style={styles.fieldLabel}>Employee</Text>
             <Pressable onPress={() => setShowAttendanceEmployeePicker((current) => !current)} style={styles.selectControl} accessibilityRole="button">
               <Text numberOfLines={1} style={styles.selectControlText}>{attendanceReportEmployee ? `${attendanceReportEmployee.name} · ${displayEmployeeId(attendanceReportEmployee)} · ${accountStatusLabel(accountStatus(attendanceReportEmployee))}` : 'Select employee'}</Text>
-              <Text style={styles.selectControlArrow}>{showAttendanceEmployeePicker ? '⌃' : '⌄'}</Text>
+              <DropdownArrow open={showAttendanceEmployeePicker} />
             </Pressable>
-            {showAttendanceEmployeePicker && <ScrollView style={styles.selectOptions} nestedScrollEnabled showsVerticalScrollIndicator>
-              {attendanceReportEmployees.map((employee) => {
-                const isSelected = attendanceReportEmployee?.id === employee.id;
-                return (
-                  <Pressable key={employee.id} onPress={() => {
-                    setAttendanceReportEmployeeId(employee.id);
-                    setShowAttendanceEmployeePicker(false);
-                  }} style={[styles.selectOption, isSelected && styles.selectOptionActive]}>
-                    <Text style={[styles.selectOptionText, isSelected && styles.selectOptionTextActive]}>{employee.name} · {displayEmployeeId(employee)}</Text>
-                    <Badge tone={accountStatus(employee) === 'active' ? 'green' : accountStatus(employee) === 'inactive' ? 'amber' : 'red'}>{accountStatusLabel(accountStatus(employee))}</Badge>
-                  </Pressable>
-                );
-              })}
-              {!attendanceReportEmployees.length && <Empty text="No assigned employees are available." />}
-            </ScrollView>}
+            <AnimatedDropdown open={showAttendanceEmployeePicker}>
+              <ScrollView style={styles.selectOptions} nestedScrollEnabled showsVerticalScrollIndicator>
+                {attendanceReportEmployees.map((employee) => {
+                  const isSelected = attendanceReportEmployee?.id === employee.id;
+                  return (
+                    <Pressable key={employee.id} onPress={() => {
+                      setAttendanceReportEmployeeId(employee.id);
+                      setShowAttendanceEmployeePicker(false);
+                    }} style={[styles.selectOption, isSelected && styles.selectOptionActive]}>
+                      <Text style={[styles.selectOptionText, isSelected && styles.selectOptionTextActive]}>{employee.name} · {displayEmployeeId(employee)}</Text>
+                      <Badge tone={accountStatus(employee) === 'active' ? 'green' : accountStatus(employee) === 'inactive' ? 'amber' : 'red'}>{accountStatusLabel(accountStatus(employee))}</Badge>
+                    </Pressable>
+                  );
+                })}
+                {!attendanceReportEmployees.length && <Empty text="No assigned employees are available." />}
+              </ScrollView>
+            </AnimatedDropdown>
           </View>
           <AttendanceReportPeriodPicker value={attendanceReportMonth} onChange={setAttendanceReportMonth} />
           <Button title="Download attendance report PDF" onPress={downloadAttendanceReport} disabled={!attendanceReportEmployee || !/^\d{4}-\d{2}$/.test(attendanceReportMonth)} />
@@ -4455,6 +5260,13 @@ function App() {
         </View>
       </View>}
       <View style={styles.panel}>
+        {visibleEmployees.length > 0 && (
+          <AnimatedProgressBar
+            label="Attendance rate"
+            progress={visibleEmployees.filter((employee) => employee.attendance === 'Present').length / visibleEmployees.length}
+            tone="green"
+          />
+        )}
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={{ minWidth: 1780 }}>
             <View style={styles.dataTable}>
@@ -4479,7 +5291,7 @@ function App() {
                   .map((admin) => admin.name)
                   .join(', ');
                 const status = accountStatus(employee);
-                return <View key={employee.id} style={styles.tableRow}>
+                return <HoverTableRow key={employee.id}>
                   <View style={{ flex: 1.6 }}><Text style={styles.tdStrong}>{employee.name} · {displayEmployeeId(employee)}</Text><Text style={styles.tdSmall}>{employee.title} · {employee.department}</Text>{isSuper && <Badge tone={status === 'active' ? 'green' : status === 'inactive' ? 'amber' : 'red'}>{accountStatusLabel(status)}</Badge>}</View>
                   <View style={[styles.tableCell, { flex: 1.1 }]}><Badge tone={attendanceTone(employee.attendance)}>{employee.attendance}</Badge></View>
                   <Text style={styles.td}>{employee.punchIn}</Text>
@@ -4514,7 +5326,7 @@ function App() {
                           : null}
                     </>}
                   </View>
-                </View>;
+                </HoverTableRow>;
               })}
             </View>
           </View>
@@ -4555,12 +5367,19 @@ function App() {
         })}
       </View>}
       <View style={styles.panel}>
+        {activeEmployees.length > 0 && (
+          <AnimatedProgressBar
+            label="Employee payroll completion"
+            progress={activeEmployees.filter((employee) => employee.paid).length / activeEmployees.length}
+            tone="blue"
+          />
+        )}
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={{ minWidth: 1900 }}>
             <View style={styles.tableHeader}>
               <Text style={[styles.th, { flex: 1.4 }]}>EMPLOYEE</Text><Text style={styles.th}>BASE SALARY</Text><Text style={styles.th}>OT</Text><Text style={styles.th}>ESI</Text><Text style={styles.th}>PF</Text><Text style={styles.th}>EXTRA LEAVE</Text><Text style={[styles.th, { flex: 1.3 }]}>EXTRA LEAVE DEDUCTION</Text><Text style={styles.th}>LOAN</Text><Text style={[styles.th, { flex: 1.1 }]}>LOAN DEDUCTION</Text><Text style={[styles.th, { flex: 1.2 }]}>LOAN BALANCE</Text><Text style={[styles.th, { flex: 0.8 }]}>MONTHS LEFT</Text><Text style={styles.th}>NET SALARY</Text><Text style={styles.th}>PAYMENT</Text><Text style={[styles.th, { flex: 2.4 }]}>ACTIONS</Text>
             </View>
-            {activeEmployees.map((employee) => <View key={employee.id} style={styles.tableRow}>
+            {activeEmployees.map((employee) => <HoverTableRow key={employee.id}>
               <View style={{ flex: 1.4 }}><Text style={styles.tdStrong}>{employee.name} · {displayEmployeeId(employee)}</Text><Text style={styles.tdSmall}>{activeAdmins.filter((admin) => admin.employeeIds.includes(employee.id)).map((admin) => admin.name).join(', ') || 'Unassigned'}</Text></View>
               <Text style={styles.td}>{money(employee.base)}</Text><Text style={styles.td}>{money(employeeOvertimeBonus(employee))}</Text><Text style={styles.td}>{money(employee.esi)}</Text><Text style={styles.td}>{money(employee.pf)}</Text>
               <Text style={styles.td}>{employeeExtraLeaveDays(employee)} days</Text><Text style={[styles.td, { flex: 1.3 }]}>{money(extraLeaveDeduction(employee))}</Text>
@@ -4568,7 +5387,7 @@ function App() {
               <Text style={styles.tdStrong}>{money(netSalary(employee, payrollMonth))}</Text>
               <View style={styles.tableCell}><View><Badge tone={employee.paid ? 'green' : 'amber'}>{employee.paid ? 'Paid' : 'Pending'}</Badge>{employee.paymentMethod && <Text style={styles.tdSmall}>{employee.paymentMethod}</Text>}</View></View>
               <View style={[styles.tableCell, { flex: 2.4 }]}><Button title="Edit" variant="soft" small onPress={() => openPayrollEditor(employee)} /><Button title="Loan" variant="outline" small onPress={() => openLoanEditor('employee', employee, employee.loanRequests?.find((request) => request.id === employee.loanRequestId && Number(request.approvedAmount) > 0) || null)} /><Button title="Detail" variant="outline" small onPress={() => showModal('employeeBankDetail', { ...employee })} /><Button title="Download PDF" variant="outline" small onPress={() => generatePayslip(employee)} /></View>
-            </View>)}
+            </HoverTableRow>)}
           </View>
         </ScrollView>
       </View>
@@ -4580,17 +5399,24 @@ function App() {
     return <>
       <SectionTitle title="Payroll management" action={<Button title="Download assigned payroll report" variant="outline" small onPress={generatePayrollReport} />} />
       <View style={styles.metrics}>
-        <Metric label="TEAM NET PAYROLL" value={money(visibleEmployees.reduce((sum, employee) => sum + netSalary(employee, payrollMonth), 0))} detail="after deductions" />
-        <Metric label="PAYMENTS PENDING" value={visibleEmployees.filter((employee) => !employee.paid).length} detail={payrollMonth} tone="amber" />
-        <Metric label="PAYMENTS COMPLETE" value={visibleEmployees.filter((employee) => employee.paid).length} detail="assigned employees" tone="green" />
+        <Metric index={0} label="TEAM NET PAYROLL" value={money(visibleEmployees.reduce((sum, employee) => sum + netSalary(employee, payrollMonth), 0))} detail="after deductions" />
+        <Metric index={1} label="PAYMENTS PENDING" value={visibleEmployees.filter((employee) => !employee.paid).length} detail={payrollMonth} tone="amber" />
+        <Metric index={2} label="PAYMENTS COMPLETE" value={visibleEmployees.filter((employee) => employee.paid).length} detail="assigned employees" tone="green" />
       </View>
       <View style={styles.panel}>
+        {visibleEmployees.length > 0 && (
+          <AnimatedProgressBar
+            label="Team payroll completion"
+            progress={visibleEmployees.filter((employee) => employee.paid).length / visibleEmployees.length}
+            tone="green"
+          />
+        )}
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={{ minWidth: hasLoanAccess ? 2150 : 1850 }}>
             <View style={styles.tableHeader}><Text style={[styles.th, { flex: 1.5 }]}>EMPLOYEE</Text><Text style={styles.th}>BASE SALARY</Text><Text style={styles.th}>OT</Text><Text style={styles.th}>ESI</Text><Text style={styles.th}>PF</Text><Text style={styles.th}>EXTRA LEAVE</Text><Text style={[styles.th, { flex: 1.2 }]}>EXTRA LEAVE DEDUCTION</Text>{hasLoanAccess && <Text style={styles.th}>LOAN</Text>}<Text style={[styles.th, { flex: 1.1 }]}>LOAN DEDUCTION</Text>{hasLoanAccess && <><Text style={[styles.th, { flex: 1.2 }]}>LOAN BALANCE</Text><Text style={[styles.th, { flex: 0.8 }]}>MONTHS LEFT</Text></>}<Text style={styles.th}>NET SALARY</Text><Text style={styles.th}>PAYMENT</Text><Text style={[styles.th, { flex: 2.6 }]}>ACTIONS</Text></View>
             {visibleEmployees.map((employee) => {
               const hasPendingChange = (employee.payrollSubmissions || []).some((submission) => submission.payrollMonth === payrollMonth && submission.status === 'Pending');
-              return <View key={employee.id} style={styles.tableRow}>
+              return <HoverTableRow key={employee.id}>
                 <View style={{ flex: 1.5 }}><Text style={styles.tdStrong}>{employee.name} · {displayEmployeeId(employee)}</Text><Text style={styles.tdSmall}>{employee.title} · {employee.department}</Text></View>
                 <Text style={styles.td}>{money(employee.base)}</Text><Text style={styles.td}>{money(employeeOvertimeBonus(employee))}</Text><Text style={styles.td}>{money(employee.esi)}</Text><Text style={styles.td}>{money(employee.pf)}</Text>
                 <Text style={styles.td}>{employeeExtraLeaveDays(employee)} days</Text><Text style={[styles.td, { flex: 1.2 }]}>{money(extraLeaveDeduction(employee))}</Text>
@@ -4601,7 +5427,7 @@ function App() {
                   <Button title={hasPendingChange ? 'Awaiting review' : 'Request update'} variant="outline" small disabled={hasPendingChange || employee.paid} onPress={() => openPayrollEditor(employee)} />
                   <Button title="Download PDF" variant="outline" small onPress={() => generatePayslip(employee)} />
                 </View>
-              </View>;
+              </HoverTableRow>;
             })}
           </View>
         </ScrollView>
@@ -4615,10 +5441,17 @@ function App() {
     return <>
       <SectionTitle title="Admin payroll" subtitle={`Admin salary calculations and payment status for ${payrollMonth}.`} />
       <View style={styles.metrics}>
-        <Metric label="TOTAL ADMIN NET PAYROLL" value={money(total)} detail="admins · after deductions" />
-        <Metric label="PAYMENTS PENDING" value={activeAdmins.filter((admin) => !admin.paid).length} detail={payrollMonth} tone="amber" />
+        <Metric index={0} label="TOTAL ADMIN NET PAYROLL" value={money(total)} detail="admins · after deductions" />
+        <Metric index={1} label="PAYMENTS PENDING" value={activeAdmins.filter((admin) => !admin.paid).length} detail={payrollMonth} tone="amber" />
       </View>
       <View style={styles.panel}>
+        {activeAdmins.length > 0 && (
+          <AnimatedProgressBar
+            label="Admin payroll completion"
+            progress={activeAdmins.filter((admin) => admin.paid).length / activeAdmins.length}
+            tone="blue"
+          />
+        )}
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={{ minWidth: 2200 }}>
             <View style={styles.tableHeader}>
@@ -4693,10 +5526,10 @@ function App() {
         action={isSuper ? <Button title="Record loan" small onPress={() => openLoanEditor('employee')} /> : null}
       />
       <View style={styles.metrics}>
-        <Metric label="TOTAL LOANS ISSUED" value={money(issuedTotal)} detail={`${issuedLoans.length} recorded loan(s)`} />
-        <Metric label="ACTIVE LOANS" value={activeLoans.length} detail="payroll repayment in progress" tone="blue" />
-        <Metric label="TOTAL OUTSTANDING" value={money(outstandingTotal)} detail="current balance" tone="amber" />
-        <Metric label="COMPLETED LOANS" value={issuedLoans.filter((entry) => currentBalance(entry) === 0).length} detail="history retained" tone="green" />
+        <Metric index={0} label="TOTAL LOANS ISSUED" value={money(issuedTotal)} detail={`${issuedLoans.length} recorded loan(s)`} />
+        <Metric index={1} label="ACTIVE LOANS" value={activeLoans.length} detail="payroll repayment in progress" tone="blue" />
+        <Metric index={2} label="TOTAL OUTSTANDING" value={money(outstandingTotal)} detail="current balance" tone="amber" />
+        <Metric index={3} label="COMPLETED LOANS" value={issuedLoans.filter((entry) => currentBalance(entry) === 0).length} detail="history retained" tone="green" />
       </View>
       {loanEntries.map(({ person, personType, request }) => {
         const isCurrentLoan = person.loanRequestId === request.id && Number(request.approvedAmount) > 0;
@@ -4720,6 +5553,11 @@ function App() {
             <Text style={styles.bodyText}>Repayment term: {request.repaymentMonths || request.requestedRepaymentMonths || '—'} months · Monthly repayment: {money(request.monthlyRepayment || 0)}</Text>
             <Text style={styles.bodyText}>Outstanding balance: {money(outstandingBalance)} · Status: {status}</Text>
             <Text style={styles.bodyText}>Repayment starts: {request.repaymentStartMonth || '—'} · Final installment: {money(request.repaymentSchedule?.finalInstallment || request.monthlyRepayment || 0)}</Text>
+            <AnimatedProgressBar
+              label="Repayment progress"
+              progress={Math.max(0, Number(request.approvedAmount) - outstandingBalance) / Number(request.approvedAmount)}
+              tone={outstandingBalance === 0 ? 'green' : 'blue'}
+            />
           </> : <>
             <Text style={styles.bodyText}>Legacy online request only · Requested amount: {money(request.requestedAmount || 0)} · Request date: {request.requestedAt || '—'}</Text>
             <Text style={styles.bodyText}>Reason: {request.reason || '—'} · Requested term: {request.requestedRepaymentMonths || '—'} months</Text>
@@ -4823,20 +5661,22 @@ function App() {
         </View>
         <Field label="Calendar year" value={holidayYearInput} onChangeText={setHolidayYearInput} keyboardType="numeric" placeholder="YYYY" />
         <Button title="View year" variant="outline" small onPress={goToHolidayYear} />
-        <View style={styles.calendarWeek}>
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}
-        </View>
-        {weeks.map((week, weekIndex) => <View key={`holiday-week-${weekIndex}`} style={styles.calendarWeek}>
-          {week.map((day, dayIndex) => {
-            if (!day) return <View key={`holiday-blank-${weekIndex}-${dayIndex}`} style={[styles.calendarDay, styles.calendarBlank]} />;
-            const date = `${monthKey}-${String(day).padStart(2, '0')}`;
-            const dayHolidays = holidays.filter((holiday) => holiday.date === date);
-            return <Pressable key={date} onPress={() => setSelectedHolidayDate(date)} style={[styles.calendarDay, dayHolidays.length > 0 && styles.calendarPublicEvent, date === selectedHolidayDate && styles.calendarSelected]}>
-              <Text style={styles.calendarDayNumber}>{day}</Text>
-              {dayHolidays.map((holiday) => <Text key={holiday.id} numberOfLines={1} style={styles.calendarEventText}>{holiday.name}</Text>)}
-            </Pressable>;
-          })}
-        </View>)}
+        <AnimatedSection transitionKey={`hol-cal-${year}-${month}`}>
+          <View style={styles.calendarWeek}>
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <Text key={day} style={styles.calendarWeekday}>{day}</Text>)}
+          </View>
+          {weeks.map((week, weekIndex) => <View key={`holiday-week-${weekIndex}`} style={styles.calendarWeek}>
+            {week.map((day, dayIndex) => {
+              if (!day) return <View key={`holiday-blank-${weekIndex}-${dayIndex}`} style={[styles.calendarDay, styles.calendarBlank]} />;
+              const date = `${monthKey}-${String(day).padStart(2, '0')}`;
+              const dayHolidays = holidays.filter((holiday) => holiday.date === date);
+              return <Pressable key={date} onPress={() => setSelectedHolidayDate(date)} style={[styles.calendarDay, dayHolidays.length > 0 && styles.calendarPublicEvent, date === selectedHolidayDate && styles.calendarSelected]}>
+                <Text style={styles.calendarDayNumber}>{day}</Text>
+                {dayHolidays.map((holiday) => <Text key={holiday.id} numberOfLines={1} style={styles.calendarEventText}>{holiday.name}</Text>)}
+              </Pressable>;
+            })}
+          </View>)}
+        </AnimatedSection>
         <View style={styles.detailBlock}>
           <Text style={styles.detailLabel}>{new Date(`${selectedHolidayDate}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</Text>
           {selectedHolidays.length
@@ -5018,431 +5858,460 @@ function App() {
     : admins.find((admin) => admin.id === draft.personId);
 
   return (
-    <MotionContext.Provider value={reduceMotion}>
-      <View style={styles.app}>
-        <StatusBar barStyle="dark-content" />
-        {wide && <View style={styles.sidebar}>
-          <View style={styles.brandRow}><Image source={require('./assets/guptha-offset-printers-logo.png')} style={styles.sidebarBrandLogo} resizeMode="contain" accessibilityLabel="Guptha Offset Printers logo" /></View>
-          <Text style={styles.navLabel}>WORKSPACE</Text>
-          {tabs.map((item) => <Pressable
-            key={item}
-            onPress={() => { setTab(item); setFilter(''); }}
-            onHoverIn={() => setHoveredTab(item)}
-            onHoverOut={() => setHoveredTab(null)}
-            style={[
-              styles.navItem,
-              Platform.OS === 'web' && !reduceMotion && styles.motionTransition,
-              hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.navItemHover,
-              tab === item && styles.navItemActive,
-            ]}
-          ><Text style={[styles.navIcon, tab === item && styles.navIconActive]}>{({ Dashboard: '◫', Overview: '◫', Admins: '♙', 'Admin payroll': '$', Employees: '♧', 'My team': '♧', 'Attendance Management': '♧', 'Team payroll': '$', 'Payroll Management': '$', Payroll: '$', Loans: '↗', 'Loan Management': '↗', 'Holiday Management': '▦', 'Holiday calendar': '▦' })[item]}</Text><Text style={[styles.navText, tab === item && styles.navTextActive]}>{item}</Text></Pressable>)}
-          <View style={styles.sidebarFoot}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={{ flex: 1 }}><Text style={[styles.signedName, styles.sidebarSignedName]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View><Pressable onPress={() => setUser(null)}><Text style={styles.signOut}>↗</Text></Pressable></View>
-        </View>}
-        <View style={styles.main}>
-          <View style={[styles.topbar, !wide && styles.topbarCompact]}>
-            {!wide && <View style={styles.brandRow}><Image source={require('./assets/guptha-offset-printers-logo.png')} style={styles.compactBrandLogo} resizeMode="contain" accessibilityLabel="Guptha Offset Printers logo" /></View>}
-            <View style={{ flex: 1 }} />
-            <Text style={[styles.topbarDate, !wide && styles.topbarCompactDate]}>{liveDateLabel}</Text>
-            <View style={styles.topbarDivider} />
-            <View style={[styles.userChip, !wide && styles.userChipCompact]}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={!wide && styles.topbarUserDetailsCompact}><Text numberOfLines={1} style={[styles.signedName, !wide && styles.signedNameCompact]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View></View>
-            <Pressable style={[styles.logoutButton, !wide && styles.logoutButtonCompact]} onPress={() => setUser(null)}><Text style={styles.logoutText}>Sign out</Text></Pressable>
+    <ThemeContext.Provider value={{ colors: COLORS, styles, isDark }}>
+      <MotionContext.Provider value={reduceMotion}>
+        <View style={styles.app}>
+          <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+          {wide && <View style={styles.sidebar}>
+            <View style={styles.brandRow}><View style={styles.dashboardBrandMark}><Text style={styles.dashboardBrandMarkText}>G</Text></View><Text style={styles.dashboardBrandName}>GUPTHA OFFSET PRINTERS</Text></View>
+            <Text style={styles.navLabel}>WORKSPACE</Text>
+            {tabs.map((item) => <Pressable
+              key={item}
+              onPress={() => { setTab(item); setFilter(''); }}
+              onHoverIn={() => setHoveredTab(item)}
+              onHoverOut={() => setHoveredTab(null)}
+              style={[
+                styles.navItem,
+                Platform.OS === 'web' && !reduceMotion && styles.motionTransition,
+                hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.navItemHover,
+                tab === item && styles.navItemActive,
+              ]}
+            >
+              <View style={[styles.navActiveIndicator, tab === item && styles.navActiveIndicatorOn, Platform.OS === 'web' && !reduceMotion && styles.motionTransition]} />
+              <Text style={[styles.navIcon, tab === item && styles.navIconActive, Platform.OS === 'web' && !reduceMotion && styles.motionTransition]}>{({ Dashboard: '◫', Overview: '◫', Admins: '♙', 'Admin payroll': '₹', Employees: '♧', 'My team': '♧', 'Attendance Management': '♧', 'Team payroll': '₹', 'Payroll Management': '₹', Payroll: '₹', Loans: '↗', 'Loan Management': '↗', 'Holiday Management': '▦', 'Holiday calendar': '▦' })[item]}</Text>
+              <Text style={[styles.navText, tab === item && styles.navTextActive, Platform.OS === 'web' && !reduceMotion && styles.motionTransition]}>{item}</Text>
+            </Pressable>)}
+            <View style={styles.sidebarFoot}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={{ flex: 1 }}><Text style={[styles.signedName, styles.sidebarSignedName]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View><Pressable onPress={() => setUser(null)}><Text style={styles.signOut}>↗</Text></Pressable></View>
+          </View>}
+          <View style={styles.main}>
+            <View style={[styles.topbar, !wide && styles.topbarCompact]}>
+              {!wide && <View style={styles.brandRow}><View style={styles.dashboardBrandMark}><Text style={styles.dashboardBrandMarkText}>G</Text></View><Text style={[styles.dashboardBrandName, { color: COLORS.ink }]}>GUPTHA OFFSET PRINTERS</Text></View>}
+              <View style={{ flex: 1 }} />
+              <Text style={[styles.topbarDate, !wide && styles.topbarCompactDate]}>{liveDateLabel}</Text>
+              <Pressable
+                onPress={toggleLoginTheme}
+                style={({ pressed }) => [
+                  styles.loginNavMoonWrap,
+                  !isDark && styles.loginNavMoonWrapLight,
+                  pressed && styles.buttonPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                <Text style={[styles.loginNavMoon, !isDark && styles.loginNavMoonLight]}>{isDark ? '☾' : '☀'}</Text>
+              </Pressable>
+              <View style={styles.topbarDivider} />
+              <View style={[styles.userChip, !wide && styles.userChipCompact]}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={!wide && styles.topbarUserDetailsCompact}><Text numberOfLines={1} style={[styles.signedName, !wide && styles.signedNameCompact]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View></View>
+              <Pressable style={[styles.logoutButton, !wide && styles.logoutButtonCompact]} onPress={() => setUser(null)}><Text style={styles.logoutText}>Sign out</Text></Pressable>
+            </View>
+            {!wide && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mobileNav}>{tabs.map((item) => <Pressable key={item} onPress={() => setTab(item)} onHoverIn={() => setHoveredTab(item)} onHoverOut={() => setHoveredTab(null)} style={[styles.mobileNavItem, Platform.OS === 'web' && !reduceMotion && styles.motionTransition, hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.mobileNavHover, tab === item && styles.mobileNavActive]}><Text style={[styles.mobileNavText, tab === item && styles.mobileNavTextActive]}>{item}</Text><View style={[styles.mobileNavIndicator, tab === item && styles.mobileNavIndicatorOn, Platform.OS === 'web' && !reduceMotion && styles.motionTransition]} /></Pressable>)}</ScrollView>}
+            <ScrollView ref={contentScrollRef} style={styles.contentScroll} contentContainerStyle={[styles.content, !wide && styles.contentCompact]}>
+              <View style={styles.pageHeading}><Text style={styles.pageKicker}>{isSuper ? 'SUPER ADMIN CONSOLE' : 'ADMIN WORKSPACE'}</Text><Text style={styles.pageTitle}>{tab}</Text></View>
+              <AnimatedSection transitionKey={tab}>
+                {content}
+              </AnimatedSection>
+            </ScrollView>
           </View>
-          {!wide && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mobileNav}>{tabs.map((item) => <Pressable key={item} onPress={() => setTab(item)} onHoverIn={() => setHoveredTab(item)} onHoverOut={() => setHoveredTab(null)} style={[styles.mobileNavItem, Platform.OS === 'web' && !reduceMotion && styles.motionTransition, hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.mobileNavHover, tab === item && styles.mobileNavActive]}><Text style={[styles.mobileNavText, tab === item && styles.mobileNavTextActive]}>{item}</Text></Pressable>)}</ScrollView>}
-          <ScrollView ref={contentScrollRef} style={styles.contentScroll} contentContainerStyle={[styles.content, !wide && styles.contentCompact]}>
-            <View style={styles.pageHeading}><Text style={styles.pageKicker}>{isSuper ? 'SUPER ADMIN CONSOLE' : 'ADMIN WORKSPACE'}</Text><Text style={styles.pageTitle}>{tab}</Text></View>
-            {content}
-          </ScrollView>
-        </View>
-        <Modal visible={!!modal || !!feedback} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => {
-          if (feedback) {
-            dismissFeedback();
-            return;
-          }
-          if (modal === 'employeeImportPreview') {
-            setEmployeeImportPreview(null);
-            employeeImportCommittedRef.current = false;
-          }
-          setModal(null);
-        }}>
-          {feedback
-            ? <InAppDialog dialog={feedback} busy={feedbackBusy} onDismiss={dismissFeedback} onAction={handleFeedbackAction} />
-            : <>
-              <View style={styles.modalBackdrop}><View style={styles.modalCard}>
-                <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'departments' ? 'Create departments' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
-                  if (modal === 'employeeImportPreview') {
-                    setEmployeeImportPreview(null);
-                    employeeImportCommittedRef.current = false;
-                  }
-                  setModal(null);
-                }}><Text style={styles.closeText}>✕</Text></Pressable></View>
-                <ScrollView ref={modalScrollRef} keyboardShouldPersistTaps="handled">
-                  {modal === 'adminPersonalDetail' && <>
-                    <View style={styles.detailBlock}>
-                      <Text style={styles.detailLabel}>PERSONAL INFORMATION</Text>
-                      <Text style={styles.detailValue}>{draft.name}</Text>
-                      <Text style={styles.bodyText}>Date of birth: {draft.dob || '—'}</Text>
-                      <Text style={styles.bodyText}>Gender: {draft.gender || '—'}</Text>
-                      <Text style={styles.bodyText}>Contact number: {draft.phone || '—'}</Text>
-                      <Text style={styles.bodyText}>Email address: {draft.email || '—'}</Text>
-                      <Text style={styles.bodyText}>Residential address: {draft.residentialAddress || '—'}</Text>
-                      <Text style={styles.bodyText}>PIN code: {draft.pinCode || '—'}</Text>
-                      <Text style={styles.bodyText}>Emergency contact: {draft.emergencyContact || '—'}</Text>
-                      <Text style={styles.bodyText}>Aadhaar number: {draft.aadhaarNumber || '—'}</Text>
-                      <Text style={styles.bodyText}>PAN number: {draft.panNumber || '—'}</Text>
-                    </View>
-                  </>}
-                  {(modal === 'adminBankDetail' || modal === 'employeeBankDetail') && <>
-                    <View style={styles.detailBlock}>
-                      <Text style={styles.detailLabel}>BANK INFORMATION</Text>
-                      <Text style={styles.detailValue}>{draft.bankAccountHolder || draft.name}</Text>
-                      <Text style={styles.bodyText}>Bank name: {draft.bankName || '—'}</Text>
-                      <Text style={styles.bodyText}>Account number: {draft.bankAccountNumber || '—'}</Text>
-                      <Text style={styles.bodyText}>IFSC code: {draft.bankIfscCode || '—'}</Text>
-                      <Text style={styles.bodyText}>Branch name: {draft.bankBranchName || '—'}</Text>
-                      <Text style={styles.bodyText}>Account type: {draft.bankAccountType || '—'}</Text>
-                    </View>
-                  </>}
-                  {modal === 'adminAttendanceHistory' && selectedAdminHistory && renderAdminAttendanceHistory(selectedAdminHistory)}
-                  {modal === 'biometricSync' && <>
-                    <Field label="Biometric API URL" value={biometricEndpoint} onChangeText={setBiometricEndpoint} placeholder="http://office-device-ip/api/attendance" />
-                    <Field label="Bearer token (optional)" value={biometricToken} onChangeText={setBiometricToken} secureTextEntry />
-                    <Button title="Sync now" onPress={syncBiometricAttendance} />
-                  </>}
-                  {modal === 'employeeImportPreview' && isSuper && employeeImportPreview && <>
-                    <View style={styles.detailBlock}>
-                      <Text style={styles.detailLabel}>WORKBOOK</Text>
-                      <Text style={styles.detailValue}>{employeeImportPreview.fileName}</Text>
-                      <Text style={styles.bodyText}>{employeeImportPreview.dataRowCount} source rows · {employeeImportPreview.employees.length} ready to import · {employeeImportPreview.issues.length} skipped</Text>
-                    </View>
-                    <Text style={styles.fieldLabel}>Detected columns</Text>
-                    {employeeImportPreview.recognizedColumns.map((column) => <Text key={`${column.label}-${column.header}`} style={styles.bodyText}>{column.label} ← {column.header}</Text>)}
-                    {employeeImportPreview.unrecognizedHeaders.length > 0 && <Text style={styles.caption}>Ignored columns: {employeeImportPreview.unrecognizedHeaders.join(', ')}</Text>}
-                    {employeeImportPreview.employees.length > 0 && <View style={styles.detailBlock}>
-                      <Text style={styles.detailLabel}>NEW EMPLOYEES</Text>
-                      {employeeImportPreview.employees.slice(0, 8).map((employee) => <Text key={employee.id} style={styles.bodyText}>{employee.name} · {employee.email}</Text>)}
-                      {employeeImportPreview.employees.length > 8 && <Text style={styles.caption}>And {employeeImportPreview.employees.length - 8} more.</Text>}
-                    </View>}
-                    {employeeImportPreview.issues.length > 0 && <View style={styles.notice}>
-                      <Text style={styles.noticeTitle}>Rows to skip</Text>
-                      {employeeImportPreview.issues.slice(0, 12).map((issue) => <Text key={`${issue.rowNumber}-${issue.reason}`} style={styles.noticeText}>Row {issue.rowNumber}: {issue.reason}</Text>)}
-                      {employeeImportPreview.issues.length > 12 && <Text style={styles.noticeText}>And {employeeImportPreview.issues.length - 12} more skipped rows.</Text>}
-                    </View>}
-                    <Text style={styles.caption}>Only the listed new employees will be added. Existing employee and admin records will not be changed. Missing optional fields remain blank; missing salary amounts are 0.</Text>
-                    <View style={styles.rowActions}>
-                      <Button title={`Import ${employeeImportPreview.employees.length} employees`} small onPress={commitEmployeeImport} disabled={!employeeImportPreview.employees.length} />
-                      <Button title="Cancel" variant="outline" small onPress={() => {
-                        setEmployeeImportPreview(null);
-                        employeeImportCommittedRef.current = false;
-                        setModal(null);
-                      }} />
-                    </View>
-                  </>}
-                  {modal === 'departments' && <>
-                    <Text style={styles.bodyText}>Manage the master list of departments available when adding employees.</Text>
-                    <Field
-                      label="New department name *"
-                      value={draft.newDepartment || ''}
-                      onChangeText={(value) => setDraft({ ...draft, newDepartment: sanitizeLettersAndSpacesInput(value) })}
-                      placeholder="e.g. Human Resources"
-                      error={(() => {
-                        const val = collapseSpaces(draft.newDepartment || '');
-                        if (draft.newDepartment === undefined || draft.newDepartment === '') return '';
-                        if (!isValidPersonName(val, 2)) return 'Department name must be at least 2 characters (letters and spaces only; max 3 consecutive identical letters).';
-                        if (departments.some((d) => d.toLowerCase() === val.toLowerCase())) return 'Department already exists.';
-                        return '';
-                      })()}
-                    />
-                    <Button
-                      title="Add Department"
-                      onPress={() => {
-                        const name = collapseSpaces(draft.newDepartment || '');
-                        if (!isValidPersonName(name, 2)) return notify('Department name must be at least 2 characters (letters and spaces only).');
-                        if (departments.some((d) => d.toLowerCase() === name.toLowerCase())) return notify('Department already exists.');
-                        setDepartments((current) => [...current, name]);
-                        setDraft({ ...draft, newDepartment: '' });
-                        log(`Added department ${name}.`);
-                      }}
-                    />
-                    <View style={{ marginTop: 12 }}>
-                      {departments.map((dept) => (
-                        <View key={dept} style={[styles.checkRow, { justifyContent: 'space-between' }]}>
-                          <Text style={styles.checkLabel}>{dept}</Text>
-                          <Pressable onPress={() => setDepartments((current) => current.filter((d) => d !== dept))}>
-                            <Text style={{ color: COLORS.red, fontWeight: '600' }}>Remove</Text>
-                          </Pressable>
-                        </View>
-                      ))}
-                    </View>
-                  </>}
-                  {modal === 'newEmployee' && <>
-                    <Field label="Employee ID (auto-generated)" value={formatEmployeeCode(Math.max(nextEmployeeSeq, ...employees.map((item) => employeeCodeNumber(item.employeeCode) + 1)))} editable={false} />
-                    {renderPersonalInfoFields('Email address', null, isSuper)}
-                    <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !String(draft.title || '').trim() ? 'Job title is required.' : ''} />
-                    <Text style={styles.fieldLabel}>Department *</Text>
-                    <View style={styles.choiceRow}>
-                      {departments.map((option) => (
-                        <Pressable key={option} onPress={() => setDraft({ ...draft, department: option })} style={[styles.choice, draft.department === option && styles.choiceActive]}>
-                          <Text style={[styles.choiceText, draft.department === option && styles.choiceTextActive]}>{option}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                    <Text style={styles.fieldLabel}>Shift *</Text>
-                    <View style={styles.choiceRow}>
-                      {['08:00 – 16:00', '09:00 – 17:00', '10:00 – 18:00', '14:00 – 22:00', '22:00 – 06:00'].map((option) => (
-                        <Pressable key={option} onPress={() => setDraft({ ...draft, shift: option })} style={[styles.choice, draft.shift === option && styles.choiceActive]}>
-                          <Text style={[styles.choiceText, draft.shift === option && styles.choiceTextActive]}>{option}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                    {renderBankInfoFields()}
-                    <Button title="Add Employee" onPress={saveNewEmployee} />
-                  </>}
-                  {modal === 'team' && <>
-                    <Text style={styles.bodyText}>Select employees for {admins.find((admin) => admin.id === draft.id)?.name}. Employees can be assigned to multiple admins.</Text>
-                    {employees.map((employee) => {
-                      const otherAssignments = activeAdmins.filter((admin) => admin.id !== draft.id && admin.employeeIds.includes(employee.id));
-                      const checked = (draft.employeeIds || []).includes(employee.id);
-                      const inactive = accountStatus(employee) !== 'active';
-                      return <Pressable key={employee.id} style={styles.checkRow} disabled={inactive} onPress={() => setDraft({ ...draft, employeeIds: checked ? draft.employeeIds.filter((item) => item !== employee.id) : [...(draft.employeeIds || []), employee.id] })}><Text style={[styles.checkBox, checked && styles.checkBoxOn]}>{checked ? '✓' : ''}</Text><Text style={[styles.checkLabel, inactive && styles.disabledText]}>{employee.name}{inactive ? ` · ${accountStatus(employee)}` : otherAssignments.length ? ` · also assigned to ${otherAssignments.map((admin) => admin.name).join(', ')}` : !checked ? ' · unassigned' : ''}</Text></Pressable>;
-                    })}
-                    <Text style={styles.caption}>Removing an employee here only removes this admin’s assignment. Access is limited to modules granted to each admin.</Text>
-                    <Button title="Save team assignment" onPress={saveTeamAssignment} />
-                  </>}
-                  {modal === 'replaceEmployee' && <>
-                    <Text style={styles.bodyText}>Replace one employee in {admins.find((admin) => admin.id === draft.id)?.name}'s assignment. Other admin assignments are not changed.</Text>
-                    <Text style={styles.fieldLabel}>Employee to replace</Text>
-                    {employees.filter((employee) => accountStatus(employee) === 'active' && admins.find((admin) => admin.id === draft.id)?.employeeIds.includes(employee.id)).map((employee) => <Pressable key={`out-${employee.id}`} style={styles.checkRow} onPress={() => setDraft({ ...draft, outgoingId: employee.id })}><Text style={[styles.checkBox, draft.outgoingId === employee.id && styles.checkBoxOn]}>{draft.outgoingId === employee.id ? '✓' : ''}</Text><Text style={styles.checkLabel}>{employee.name}</Text></Pressable>)}
-                    <Text style={styles.fieldLabel}>Replacement employee</Text>
-                    {employees.map((employee) => {
-                      const otherAssignments = activeAdmins.filter((admin) => admin.id !== draft.id && admin.employeeIds.includes(employee.id));
-                      if (accountStatus(employee) !== 'active') return null;
-                      if (admins.find((admin) => admin.id === draft.id)?.employeeIds.includes(employee.id)) return null;
-                      return <Pressable key={`in-${employee.id}`} style={styles.checkRow} onPress={() => setDraft({ ...draft, incomingId: employee.id })}><Text style={[styles.checkBox, draft.incomingId === employee.id && styles.checkBoxOn]}>{draft.incomingId === employee.id ? '✓' : ''}</Text><Text style={styles.checkLabel}>{employee.name}{otherAssignments.length ? ` · also assigned to ${otherAssignments.map((admin) => admin.name).join(', ')}` : ' · unassigned'}</Text></Pressable>;
-                    })}
-                    <Text style={styles.caption}>The incoming employee keeps any existing admin assignments; the outgoing employee keeps assignments to other admins.</Text>
-                    <Button title="Replace employee" onPress={saveEmployeeReplacement} />
-                  </>}
-                  {modal === 'newAdmin' && <>
-                    {renderPersonalInfoFields('Email address', <Field label="Password assigned by Super Admin *" value={draft.password || ''} onChangeText={(value) => setDraft({ ...draft, password: value })} secureTextEntry error={draft.password !== undefined && !isValidStrongPassword(draft.password) ? 'Min 8 chars, 1 uppercase, 1 number, and 1 special character.' : ''} />)}
-                    <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !collapseSpaces(draft.title) ? 'Job title is required.' : ''} />
-                    <Field label="Monthly salary *" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salary !== undefined && !(Number(draft.salary) > 0) ? 'Monthly salary must be greater than 0.' : ''} />
-                    {renderAdminPermissionFields()}
-                    {!adminPermissions({ modulePermissions: draft.modulePermissions }).length ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: -4, marginBottom: 8 }}>Select at least one module permission.</Text> : null}
-                    {renderBankInfoFields()}
-                    <Button title="Create admin account" onPress={saveNewAdmin} />
-                  </>}
-                  {modal === 'editAdmin' && <>
-                    {renderPersonalInfoFields('Email address', isSuper ? <Field label="Set / reset password" value={draft.newPassword || ''} onChangeText={(value) => setDraft({ ...draft, newPassword: value })} secureTextEntry /> : null)}
-                    <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
-                    {isSuper && renderAdminPermissionFields()}
-                    {renderBankInfoFields()}
-                    <Button title="Save changes" onPress={saveAdminProfile} />
-                  </>}
-                  {modal === 'adminAttendance' && <>
-                    <Text style={styles.bodyText}>Manually manage today’s attendance and allocated shift for {draft.name}. Use 24-hour HH:MM times.</Text>
-                    <Text style={styles.fieldLabel}>Attendance status</Text>
-                    <View style={styles.choiceRow}>{['Present', 'Late', 'On leave', 'Absent'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, attendance: status, ...(status === 'On leave' || status === 'Absent' ? { punchIn: '—', punchOut: '—', breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—' } : {}) })} style={[styles.choice, draft.attendance === status && styles.choiceActive]}><Text style={[styles.choiceText, draft.attendance === status && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
-                    {(draft.attendance === 'Present' || draft.attendance === 'Late') && <>
-                      <Field label="Allocated shift" value={draft.shift || ''} onChangeText={(value) => setDraft({ ...draft, shift: value })} placeholder="09:00 – 17:00" />
-                      <Field label="Punch in · HH:MM" value={draft.punchIn || ''} onChangeText={(value) => setDraft({ ...draft, punchIn: value })} placeholder="09:00" />
-                      <Field label="Punch out · HH:MM" value={draft.punchOut || ''} onChangeText={(value) => setDraft({ ...draft, punchOut: value })} placeholder="17:00" />
-                      <Field label="Break in · HH:MM" value={draft.breakIn || ''} onChangeText={(value) => setDraft({ ...draft, breakIn: value })} placeholder="12:30" />
-                      <Field label="Break out · HH:MM" value={draft.breakOut || ''} onChangeText={(value) => setDraft({ ...draft, breakOut: value })} placeholder="13:00" />
-                      <Field label="Lunch break out · HH:MM" value={draft.lunchOut || ''} onChangeText={(value) => setDraft({ ...draft, lunchOut: value })} placeholder="13:10" />
-                      <Field label="Lunch break in · HH:MM" value={draft.lunchIn || ''} onChangeText={(value) => setDraft({ ...draft, lunchIn: value })} placeholder="13:40" />
+          <ToastBanner toast={toast} onDismiss={dismissToast} />
+          <Modal visible={!!modal || !!feedback} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => {
+            if (feedback) {
+              dismissFeedback();
+              return;
+            }
+            if (modal === 'employeeImportPreview') {
+              setEmployeeImportPreview(null);
+              employeeImportCommittedRef.current = false;
+            }
+            setModal(null);
+          }}>
+            {feedback
+              ? <InAppDialog dialog={feedback} busy={feedbackBusy} onDismiss={dismissFeedback} onAction={handleFeedbackAction} />
+              : <>
+                <View style={styles.modalBackdrop}><AnimatedModalCard style={styles.modalCard}>
+                  <View style={styles.modalHead}><Text style={styles.modalTitle}>{modal === 'newAdmin' ? 'Create admin account' : modal === 'departments' ? 'Create departments' : modal === 'newEmployee' ? 'Add employee' : modal === 'team' ? 'Manage team assignment' : modal === 'replaceEmployee' ? 'Replace employee' : modal === 'adminAttendance' ? 'Edit admin attendance' : modal === 'adminAttendanceHistory' ? 'Monthly admin attendance' : modal === 'biometricSync' ? 'Biometric attendance sync' : modal === 'employeeImportPreview' ? 'Review employee import' : modal === 'attendance' ? 'Edit attendance and times' : modal === 'payroll' ? 'Edit employee payroll' : modal === 'adminSalary' ? 'Admin salary' : modal === 'loanEdit' ? (draft.loanId ? 'Edit loan details' : 'Record loan issued in person') : modal === 'employeeDetail' ? 'Employee details' : modal === 'adminPersonalDetail' ? 'Admin personal details' : modal === 'adminBankDetail' ? 'Admin bank details' : modal === 'employeeBankDetail' ? 'Employee bank details' : modal === 'editAdmin' ? 'Edit admin' : 'Edit employee information'}</Text><Pressable onPress={() => {
+                    if (modal === 'employeeImportPreview') {
+                      setEmployeeImportPreview(null);
+                      employeeImportCommittedRef.current = false;
+                    }
+                    setModal(null);
+                  }}><Text style={styles.closeText}>✕</Text></Pressable></View>
+                  <ScrollView ref={modalScrollRef} keyboardShouldPersistTaps="handled">
+                    {modal === 'adminPersonalDetail' && <>
+                      <View style={styles.detailBlock}>
+                        <Text style={styles.detailLabel}>PERSONAL INFORMATION</Text>
+                        <Text style={styles.detailValue}>{draft.name}</Text>
+                        <Text style={styles.bodyText}>Date of birth: {draft.dob || '—'}</Text>
+                        <Text style={styles.bodyText}>Gender: {draft.gender || '—'}</Text>
+                        <Text style={styles.bodyText}>Contact number: {draft.phone || '—'}</Text>
+                        <Text style={styles.bodyText}>Email address: {draft.email || '—'}</Text>
+                        <Text style={styles.bodyText}>Residential address: {draft.residentialAddress || '—'}</Text>
+                        <Text style={styles.bodyText}>PIN code: {draft.pinCode || '—'}</Text>
+                        <Text style={styles.bodyText}>Emergency contact: {draft.emergencyContact || '—'}</Text>
+                        <Text style={styles.bodyText}>Aadhaar number: {draft.aadhaarNumber || '—'}</Text>
+                        <Text style={styles.bodyText}>PAN number: {draft.panNumber || '—'}</Text>
+                      </View>
                     </>}
-                    <Text style={styles.fieldLabel}>Leave record · Casual Leave excluded</Text>
-                    <View style={styles.choiceRow}>{['None', 'Annual', 'Sick', 'Emergency', 'Casual'].map((type) => <Pressable key={type} onPress={() => setDraft({ ...draft, leaveType: type })} style={[styles.choice, (draft.leaveType || 'None') === type && styles.choiceActive]}><Text style={[styles.choiceText, (draft.leaveType || 'None') === type && styles.choiceTextActive]}>{type}</Text></Pressable>)}</View>
-                    {(draft.leaveType || 'None') !== 'None' && <Field label="Leave days" value={draft.leaveDays || '0'} onChangeText={(value) => setDraft({ ...draft, leaveDays: value })} keyboardType="numeric" />}
-                    <Field label="Extra leave days · Casual Leave excluded" value={String(draft.extraLeaves ?? '0')} onChangeText={(value) => setDraft({ ...draft, extraLeaves: value })} keyboardType="numeric" />
-                    <Text style={styles.caption}>Extra leave days feed the admin salary deduction. Casual Leave is not included.</Text>
-                    <Button title="Save admin attendance" onPress={saveAdminAttendance} />
-                  </>}
-                  {modal === 'editEmployee' && <>
-                    <Field label="Employee ID" value={displayEmployeeId(draft)} editable={false} />
-                    {renderPersonalInfoFields('Email address', null, isSuper)}
-                    <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
-                    <Field label="Department" value={draft.department || ''} onChangeText={(value) => setDraft({ ...draft, department: value })} />
-                    <Field label="Shift" value={draft.shift || ''} onChangeText={(value) => setDraft({ ...draft, shift: value })} />
-                    {renderBankInfoFields()}
-                    <Button title="Save employee information" onPress={saveEmployee} />
-                  </>}
-                  {modal === 'attendance' && <>
-                    <Text style={styles.fieldLabel}>Attendance status</Text>
-                    <View style={styles.choiceRow}>{['Present', 'Late', 'On leave', 'Absent'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, attendance: status, ...(status === 'On leave' || status === 'Absent' ? { punchIn: '—', punchOut: '—', breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—' } : {}) })} style={[styles.choice, draft.attendance === status && styles.choiceActive]}><Text style={[styles.choiceText, draft.attendance === status && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
-                    {(draft.attendance === 'Present' || draft.attendance === 'Late') && <>
-                      <Field label="Punch in · HH:MM" value={draft.punchIn || ''} onChangeText={(value) => setDraft({ ...draft, punchIn: value })} placeholder="09:00" />
-                      <Field label="Punch out · HH:MM" value={draft.punchOut || ''} onChangeText={(value) => setDraft({ ...draft, punchOut: value })} placeholder="17:00" />
-                      <Field label="Break in · HH:MM" value={draft.breakIn || ''} onChangeText={(value) => setDraft({ ...draft, breakIn: value })} placeholder="12:30" />
-                      <Field label="Break out · HH:MM" value={draft.breakOut || ''} onChangeText={(value) => setDraft({ ...draft, breakOut: value })} placeholder="13:00" />
-                      <Field label="Lunch out · HH:MM" value={draft.lunchOut || ''} onChangeText={(value) => setDraft({ ...draft, lunchOut: value })} placeholder="13:10" />
-                      <Field label="Lunch in · HH:MM" value={draft.lunchIn || ''} onChangeText={(value) => setDraft({ ...draft, lunchIn: value })} placeholder="13:40" />
+                    {(modal === 'adminBankDetail' || modal === 'employeeBankDetail') && <>
+                      <View style={styles.detailBlock}>
+                        <Text style={styles.detailLabel}>BANK INFORMATION</Text>
+                        <Text style={styles.detailValue}>{draft.bankAccountHolder || draft.name}</Text>
+                        <Text style={styles.bodyText}>Bank name: {draft.bankName || '—'}</Text>
+                        <Text style={styles.bodyText}>Account number: {draft.bankAccountNumber || '—'}</Text>
+                        <Text style={styles.bodyText}>IFSC code: {draft.bankIfscCode || '—'}</Text>
+                        <Text style={styles.bodyText}>Branch name: {draft.bankBranchName || '—'}</Text>
+                        <Text style={styles.bodyText}>Account type: {draft.bankAccountType || '—'}</Text>
+                      </View>
                     </>}
-                    {draft.attendance === 'Present' && <Text style={styles.bodyText}>Record the employee’s available punch and break times.</Text>}
-                    {draft.attendance === 'Late' && <Text style={styles.bodyText}>{lateByMinutes(draft.punchIn, draft.shift) === null ? `Enter a punch-in time to compare with the ${draft.shift} shift.` : `Late by ${lateByMinutes(draft.punchIn, draft.shift)} minutes from the scheduled shift start.`}</Text>}
-                    <Text style={styles.fieldLabel}>Leave record</Text>
-                    <View style={styles.choiceRow}>{['None', 'Annual', 'Sick', 'Emergency', 'Casual'].map((type) => <Pressable key={type} onPress={() => setDraft({ ...draft, leaveType: type })} style={[styles.choice, (draft.leaveType || 'None') === type && styles.choiceActive]}><Text style={[styles.choiceText, (draft.leaveType || 'None') === type && styles.choiceTextActive]}>{type}</Text></Pressable>)}</View>
-                    {(draft.leaveType || 'None') !== 'None' && <Field label="Leave days" value={String(draft.leaveDays || '0')} onChangeText={(value) => setDraft({ ...draft, leaveDays: value })} keyboardType="numeric" />}
-                    <Field label="Extra leave days" value={String(draft.extraLeaves || '0')} onChangeText={(value) => setDraft({ ...draft, extraLeaves: value })} keyboardType="numeric" />
-                    {draft.attendance === 'On leave' && <View style={styles.notice}><Text style={styles.noticeTitle}>On leave</Text><Text style={styles.noticeText}>Punch and break times will be cleared. Recorded non-casual leave: {(draft.leaves || []).filter((leave) => leave.type !== 'Casual').map((leave) => `${leave.type} (${leave.days} day${leave.days === 1 ? '' : 's'})`).join(', ') || 'none'} · {countedLeaveDays(draft.leaves || [])} total days.</Text></View>}
-                    {draft.attendance === 'Absent' && <View style={styles.notice}><Text style={styles.noticeTitle}>Absent</Text><Text style={styles.noticeText}>No punch or break times apply. Existing times will be cleared when you save.</Text></View>}
-                    <Button title="Save attendance and times" onPress={saveAttendance} />
-                  </>}
-                  {modal === 'employeeDetail' && selectedEmployee && <>
-                    <View style={styles.detailBlock}><Text style={styles.detailLabel}>EMPLOYEE</Text><Text style={styles.detailValue}>{selectedEmployee.name} · {displayEmployeeId(selectedEmployee)} · {selectedEmployee.title}</Text><Text style={styles.bodyText}>{selectedEmployee.email} · {selectedEmployee.phone}</Text><Text style={styles.bodyText}>{selectedEmployee.department} · Shift {selectedEmployee.shift}</Text>{isSuper && <><Text style={styles.bodyText}>DOB {selectedEmployee.dob || '—'} · Gender {selectedEmployee.gender || '—'}</Text><Text style={styles.bodyText}>Address: {selectedEmployee.residentialAddress || '—'}</Text><Text style={styles.bodyText}>Emergency: {selectedEmployee.emergencyContact || '—'}</Text><Text style={styles.bodyText}>Aadhaar: {selectedEmployee.aadhaarNumber || '—'} · PAN: {selectedEmployee.panNumber || '—'}</Text></>}</View>
-                    {isSuper && <View style={styles.detailBlock}><Text style={styles.detailLabel}>BANK INFORMATION</Text><Text style={styles.detailValue}>{selectedEmployee.bankDetails?.accountHolderName || selectedEmployee.name} · {selectedEmployee.bankDetails?.bankName || '—'}</Text><Text style={styles.bodyText}>A/C {selectedEmployee.bankDetails?.accountNumber || '—'} ({selectedEmployee.bankDetails?.accountType || '—'})</Text><Text style={styles.bodyText}>IFSC {selectedEmployee.bankDetails?.ifscCode || '—'} · Branch {selectedEmployee.bankDetails?.branchName || '—'}</Text></View>}
-                    <View style={styles.detailBlock}><Text style={styles.detailLabel}>LEAVES · CL EXCLUDED</Text><Text style={styles.detailValue}>{countedLeaveDays(selectedEmployee.leaves)} days · {emergencyDays(selectedEmployee.leaves)} emergency</Text><Text style={styles.bodyText}>Casual leave is excluded from the total.</Text></View>
-                    {renderAttendanceCalendar(selectedEmployee)}
-                    {isSuper && <Button title="Edit personal information" variant="soft" onPress={() => showModal('editEmployee', { ...selectedEmployee })} />}
-                    <Button title={isSuper ? 'Edit daily attendance' : 'Edit daily attendance, leave and extra leave'} variant="outline" onPress={() => showModal('attendance', { ...selectedEmployee, leaveType: 'None', leaveDays: '0', extraLeaves: String(employeeExtraLeaveDays(selectedEmployee)) })} />
-                  </>}
-                  {modal === 'loanEdit' && isSuper && <>
-                    {!draft.loanId ? <>
-                      <Text style={styles.fieldLabel}>Loan recipient type</Text>
-                      <View style={styles.choiceRow}>{[
-                        { value: 'employee', label: 'Employee' },
-                        { value: 'admin', label: 'Admin' },
-                      ].map((option) => <Pressable key={option.value} onPress={() => setDraft({ ...draft, personType: option.value, personId: '', personIds: [] })} style={[styles.choice, draft.personType === option.value && styles.choiceActive]}>
-                        <Text style={[styles.choiceText, draft.personType === option.value && styles.choiceTextActive]}>{option.label}</Text>
-                      </Pressable>)}</View>
-                      <LoanRecipientPicker
-                        personType={draft.personType || 'employee'}
-                        people={draft.personType === 'admin' ? activeAdmins : activeEmployees}
-                        selectedIds={Array.isArray(draft.personIds) ? draft.personIds : (draft.personId ? [draft.personId] : [])}
-                        onChangeSelectedIds={(personIds) => setDraft({ ...draft, personIds, personId: personIds[0] || '' })}
-                        loanBalanceFn={loanBalance}
+                    {modal === 'adminAttendanceHistory' && selectedAdminHistory && renderAdminAttendanceHistory(selectedAdminHistory)}
+                    {modal === 'biometricSync' && <>
+                      <Field label="Biometric API URL" value={biometricEndpoint} onChangeText={setBiometricEndpoint} placeholder="http://office-device-ip/api/attendance" />
+                      <Field label="Bearer token (optional)" value={biometricToken} onChangeText={setBiometricToken} secureTextEntry />
+                      <Button title="Sync now" onPress={syncBiometricAttendance} />
+                    </>}
+                    {modal === 'employeeImportPreview' && isSuper && employeeImportPreview && <>
+                      <View style={styles.detailBlock}>
+                        <Text style={styles.detailLabel}>WORKBOOK</Text>
+                        <Text style={styles.detailValue}>{employeeImportPreview.fileName}</Text>
+                        <Text style={styles.bodyText}>{employeeImportPreview.dataRowCount} source rows · {employeeImportPreview.employees.length} ready to import · {employeeImportPreview.issues.length} skipped</Text>
+                      </View>
+                      <Text style={styles.fieldLabel}>Detected columns</Text>
+                      {employeeImportPreview.recognizedColumns.map((column) => <Text key={`${column.label}-${column.header}`} style={styles.bodyText}>{column.label} ← {column.header}</Text>)}
+                      {employeeImportPreview.unrecognizedHeaders.length > 0 && <Text style={styles.caption}>Ignored columns: {employeeImportPreview.unrecognizedHeaders.join(', ')}</Text>}
+                      {employeeImportPreview.employees.length > 0 && <View style={styles.detailBlock}>
+                        <Text style={styles.detailLabel}>NEW EMPLOYEES</Text>
+                        {employeeImportPreview.employees.slice(0, 8).map((employee) => <Text key={employee.id} style={styles.bodyText}>{employee.name} · {employee.email}</Text>)}
+                        {employeeImportPreview.employees.length > 8 && <Text style={styles.caption}>And {employeeImportPreview.employees.length - 8} more.</Text>}
+                      </View>}
+                      {employeeImportPreview.issues.length > 0 && <View style={styles.notice}>
+                        <Text style={styles.noticeTitle}>Rows to skip</Text>
+                        {employeeImportPreview.issues.slice(0, 12).map((issue) => <Text key={`${issue.rowNumber}-${issue.reason}`} style={styles.noticeText}>Row {issue.rowNumber}: {issue.reason}</Text>)}
+                        {employeeImportPreview.issues.length > 12 && <Text style={styles.noticeText}>And {employeeImportPreview.issues.length - 12} more skipped rows.</Text>}
+                      </View>}
+                      <Text style={styles.caption}>Only the listed new employees will be added. Existing employee and admin records will not be changed. Missing optional fields remain blank; missing salary amounts are 0.</Text>
+                      <View style={styles.rowActions}>
+                        <Button title={`Import ${employeeImportPreview.employees.length} employees`} small onPress={commitEmployeeImport} disabled={!employeeImportPreview.employees.length} />
+                        <Button title="Cancel" variant="outline" small onPress={() => {
+                          setEmployeeImportPreview(null);
+                          employeeImportCommittedRef.current = false;
+                          setModal(null);
+                        }} />
+                      </View>
+                    </>}
+                    {modal === 'departments' && <>
+                      <Text style={styles.bodyText}>Manage the master list of departments available when adding employees.</Text>
+                      <Field
+                        label="New department name *"
+                        value={draft.newDepartment || ''}
+                        onChangeText={(value) => setDraft({ ...draft, newDepartment: sanitizeLettersAndSpacesInput(value) })}
+                        placeholder="e.g. Human Resources"
+                        error={(() => {
+                          const val = collapseSpaces(draft.newDepartment || '');
+                          if (draft.newDepartment === undefined || draft.newDepartment === '') return '';
+                          if (!isValidPersonName(val, 2)) return 'Department name must be at least 2 characters (letters and spaces only; max 3 consecutive identical letters).';
+                          if (departments.some((d) => d.toLowerCase() === val.toLowerCase())) return 'Department already exists.';
+                          return '';
+                        })()}
                       />
-                    </> : <View style={styles.notice}>
-                      <Text style={styles.noticeTitle}>{loanEditPerson?.name || 'Loan recipient'} · {draft.personType === 'employee' ? displayEmployeeId(loanEditPerson) : displayAdminId(loanEditPerson)} · {draft.personType === 'employee' ? 'Employee' : 'Admin'}</Text>
-                      <Text style={styles.noticeText}>Update the existing loan record. Payroll repayment history is retained.</Text>
-                    </View>}
-                    <Field
-                      label="Loan amount (INR) *"
-                      value={String(draft.loanAmount || '')}
-                      onChangeText={(value) => {
-                        const cleanAmount = value.replace(/\D/g, '');
-                        const monthly = Number(cleanAmount) > 0 && Number(draft.repaymentMonths) > 0
-                          ? (Number(cleanAmount) / Number(draft.repaymentMonths)).toFixed(2)
-                          : '';
-                        setDraft({ ...draft, loanAmount: cleanAmount, monthlyRepayment: monthly });
-                      }}
-                      keyboardType="numeric"
-                      error={draft.loanAmount !== undefined && !(Number(draft.loanAmount) > 0) ? 'Enter a valid loan amount (numbers only, greater than 0).' : ''}
-                    />
-                    <DatePickerField
-                      label="Loan issue date *"
-                      value={String(draft.loanIssueDate || '')}
-                      onChangeText={(value) => setDraft({ ...draft, loanIssueDate: String(value || '').replace(/[^0-9-]/g, '').slice(0, 10) })}
-                      maxDate={liveDate}
-                      defaultDate={liveDate}
-                      calendarLabel="loan issue date"
-                      error={draft.loanIssueDate !== undefined && (!isValidLocalDateKey(String(draft.loanIssueDate || '').trim()) || String(draft.loanIssueDate || '').trim() > liveDate) ? 'Enter a valid issue date in YYYY-MM-DD format (future dates not allowed).' : ''}
-                    />
-                    <Field
-                      label="Repayment duration (months, max 60) *"
-                      value={String(draft.repaymentMonths || '')}
-                      onChangeText={(value) => {
-                        const cleanMonths = value.replace(/\D/g, '');
-                        const monthly = Number(draft.loanAmount) > 0 && Number(cleanMonths) > 0
-                          ? (Number(draft.loanAmount) / Number(cleanMonths)).toFixed(2)
-                          : '';
-                        setDraft({ ...draft, repaymentMonths: cleanMonths, monthlyRepayment: monthly });
-                      }}
-                      keyboardType="numeric"
-                      error={draft.repaymentMonths !== undefined && (!(Number(draft.repaymentMonths) > 0) || Number(draft.repaymentMonths) > 60) ? 'Enter a valid duration between 1 and 60 months.' : ''}
-                    />
-                    <Field
-                      label="Monthly repayment amount (INR)"
-                      value={Number(draft.loanAmount) > 0 && Number(draft.repaymentMonths) > 0 ? (Number(draft.loanAmount) / Number(draft.repaymentMonths)).toFixed(2) : ''}
-                      editable={false}
-                      placeholder="Auto-calculated (Loan Amount ÷ Duration)"
-                    />
-                    <Field
-                      label="Reason / remarks *"
-                      value={draft.loanReason || ''}
-                      onChangeText={(value) => setDraft({ ...draft, loanReason: value })}
-                      multiline
-                      error={draft.loanReason !== undefined && !String(draft.loanReason || '').trim() ? 'Reason / remarks is required.' : ''}
-                    />
-                    {Number(draft.loanAmount) > 0 && Number(draft.monthlyRepayment) > 0 && Number(draft.repaymentMonths) > 0 && <Text style={styles.caption}>Scheduled installments: {Math.ceil(Number(draft.loanAmount) / Number(draft.monthlyRepayment))}; final installment is capped at the remaining balance.</Text>}
-                    <View style={styles.rowActions}>
-                      <Button title={draft.loanId ? 'Save loan changes' : 'Record loan'} small onPress={saveLoanRecord} />
-                      <Button title="Cancel" variant="outline" small onPress={() => setModal(null)} />
-                    </View>
-                  </>}
-                  {modal === 'payroll' && <>
-                    <Text style={styles.bodyText}>For {draft.name}. Amounts are monthly INR values.</Text>
-                    {!isSuper && <View style={styles.notice}><Text style={styles.noticeTitle}>Super Admin review required</Text><Text style={styles.noticeText}>Your changes are submitted for approval. Payroll records and payment status remain unchanged until approved.</Text></View>}
-                    <Field label="Base salary" value={String(draft.base ?? '')} onChangeText={(value) => { const clean = value.replace(/\D/g, ''); setDraft({ ...draft, base: clean, extraLeaveDeduction: String(calculateExtraLeaveDeduction(clean, draft.extraLeaves)) }); }} keyboardType="numeric" error={draft.base !== undefined && !String(draft.base).trim() ? 'Enter a valid base salary (numbers only).' : ''} />
-                    <Field label="Overtime earnings" value={String(draft.overtime ?? '')} onChangeText={(value) => setDraft({ ...draft, overtime: value.replace(/\D/g, '') })} keyboardType="numeric" editable={false} />
-                    <Field label="ESI deduction" value={String(draft.esi ?? '')} onChangeText={(value) => setDraft({ ...draft, esi: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.esi !== undefined && !String(draft.esi).trim() ? 'Enter a valid ESI deduction (numbers only).' : ''} />
-                    <Field label="PF deduction" value={String(draft.pf ?? '')} onChangeText={(value) => setDraft({ ...draft, pf: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.pf !== undefined && !String(draft.pf).trim() ? 'Enter a valid PF deduction (numbers only).' : ''} />
-                    <Field label="Extra leave days" value={String(draft.extraLeaves ?? '0')} onChangeText={(value) => { const clean = value.replace(/\D/g, ''); setDraft({ ...draft, extraLeaves: clean, extraLeaveDeduction: String(calculateExtraLeaveDeduction(draft.base, clean)) }); }} keyboardType="numeric" />
-                    <Field label="Extra leave deduction" value={Number(draft.extraLeaves) > 0 ? String(draft.extraLeaveDeduction ?? '0') : '0'} onChangeText={(value) => setDraft({ ...draft, extraLeaveDeduction: Number(draft.extraLeaves) > 0 ? value.replace(/\D/g, '') : '0' })} keyboardType="numeric" />
-                    {(isSuper || hasLoanAccess) && loanBalance(draft) > 0 && <View style={styles.loanSummary}>
-                      <Text style={styles.fieldLabel}>Employee loan</Text>
-                      <Text style={styles.bodyText}>Original loan: {money(draft.loanPrincipal)} · Remaining balance: {money(loanBalance(draft))}</Text>
-                      <Text style={styles.bodyText}>Monthly repayment: {money(draft.loanMonthlyRepayment || payrollDraftLoanDeduction(draft, payrollMonth))} · starts {draft.loanStartMonth || payrollMonth} · {loanMonthsRemaining(draft)} months remaining</Text>
-                      <Text style={styles.bodyText}>This month’s salary deduction: {money(payrollDraftLoanDeduction(draft, payrollMonth))}</Text>
-                    </View>}
-                    {isSuper && <>
-                      <Text style={styles.fieldLabel}>Payment status</Text>
-                      <View style={styles.choiceRow}>{['Pending', 'Paid'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, paid: status === 'Paid' })} style={[styles.choice, (!!draft.paid) === (status === 'Paid') && styles.choiceActive]}><Text style={[styles.choiceText, (!!draft.paid) === (status === 'Paid') && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
+                      <Button
+                        title="Add Department"
+                        onPress={() => {
+                          const name = collapseSpaces(draft.newDepartment || '');
+                          if (!isValidPersonName(name, 2)) return notify('Department name must be at least 2 characters (letters and spaces only).');
+                          if (departments.some((d) => d.toLowerCase() === name.toLowerCase())) return notify('Department already exists.');
+                          setDepartments((current) => [...current, name]);
+                          setDraft({ ...draft, newDepartment: '' });
+                          log(`Added department ${name}.`);
+                        }}
+                      />
+                      <View style={{ marginTop: 12 }}>
+                        {departments.map((dept) => (
+                          <View key={dept} style={[styles.checkRow, { justifyContent: 'space-between' }]}>
+                            <Text style={styles.checkLabel}>{dept}</Text>
+                            <Pressable onPress={() => setDepartments((current) => current.filter((d) => d !== dept))}>
+                              <Text style={{ color: COLORS.red, fontWeight: '600' }}>Remove</Text>
+                            </Pressable>
+                          </View>
+                        ))}
+                      </View>
+                    </>}
+                    {modal === 'newEmployee' && <>
+                      <Field label="Employee ID (auto-generated)" value={nextAvailableEmployeeCode(employees)} editable={false} />
+                      {renderPersonalInfoFields('Email address', null, isSuper)}
+                      <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !String(draft.title || '').trim() ? 'Job title is required.' : ''} />
+                      <Text style={styles.fieldLabel}>Department *</Text>
+                      <View style={styles.choiceRow}>
+                        {departments.map((option) => (
+                          <Pressable key={option} onPress={() => setDraft({ ...draft, department: option })} style={[styles.choice, draft.department === option && styles.choiceActive]}>
+                            <Text style={[styles.choiceText, draft.department === option && styles.choiceTextActive]}>{option}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                      <Text style={styles.fieldLabel}>Shift *</Text>
+                      <View style={styles.choiceRow}>
+                        {['08:00 – 16:00', '09:00 – 17:00', '10:00 – 18:00', '14:00 – 22:00', '22:00 – 06:00'].map((option) => (
+                          <Pressable key={option} onPress={() => setDraft({ ...draft, shift: option })} style={[styles.choice, draft.shift === option && styles.choiceActive]}>
+                            <Text style={[styles.choiceText, draft.shift === option && styles.choiceTextActive]}>{option}</Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                      {renderBankInfoFields()}
+                      <Button title="Add Employee" onPress={saveNewEmployee} />
+                    </>}
+                    {modal === 'team' && <>
+                      <Text style={styles.bodyText}>Select employees for {admins.find((admin) => admin.id === draft.id)?.name}. Employees can be assigned to multiple admins.</Text>
+                      {employees.map((employee) => {
+                        const otherAssignments = activeAdmins.filter((admin) => admin.id !== draft.id && admin.employeeIds.includes(employee.id));
+                        const checked = (draft.employeeIds || []).includes(employee.id);
+                        const inactive = accountStatus(employee) !== 'active';
+                        return <Pressable key={employee.id} style={styles.checkRow} disabled={inactive} onPress={() => setDraft({ ...draft, employeeIds: checked ? draft.employeeIds.filter((item) => item !== employee.id) : [...(draft.employeeIds || []), employee.id] })}><Text style={[styles.checkBox, checked && styles.checkBoxOn]}>{checked ? '✓' : ''}</Text><Text style={[styles.checkLabel, inactive && styles.disabledText]}>{employee.name}{inactive ? ` · ${accountStatus(employee)}` : otherAssignments.length ? ` · also assigned to ${otherAssignments.map((admin) => admin.name).join(', ')}` : !checked ? ' · unassigned' : ''}</Text></Pressable>;
+                      })}
+                      <Text style={styles.caption}>Removing an employee here only removes this admin’s assignment. Access is limited to modules granted to each admin.</Text>
+                      <Button title="Save team assignment" onPress={saveTeamAssignment} />
+                    </>}
+                    {modal === 'replaceEmployee' && <>
+                      <Text style={styles.bodyText}>Replace one employee in {admins.find((admin) => admin.id === draft.id)?.name}'s assignment. Other admin assignments are not changed.</Text>
+                      <Text style={styles.fieldLabel}>Employee to replace</Text>
+                      {employees.filter((employee) => accountStatus(employee) === 'active' && admins.find((admin) => admin.id === draft.id)?.employeeIds.includes(employee.id)).map((employee) => <Pressable key={`out-${employee.id}`} style={styles.checkRow} onPress={() => setDraft({ ...draft, outgoingId: employee.id })}><Text style={[styles.checkBox, draft.outgoingId === employee.id && styles.checkBoxOn]}>{draft.outgoingId === employee.id ? '✓' : ''}</Text><Text style={styles.checkLabel}>{employee.name}</Text></Pressable>)}
+                      <Text style={styles.fieldLabel}>Replacement employee</Text>
+                      {employees.map((employee) => {
+                        const otherAssignments = activeAdmins.filter((admin) => admin.id !== draft.id && admin.employeeIds.includes(employee.id));
+                        if (accountStatus(employee) !== 'active') return null;
+                        if (admins.find((admin) => admin.id === draft.id)?.employeeIds.includes(employee.id)) return null;
+                        return <Pressable key={`in-${employee.id}`} style={styles.checkRow} onPress={() => setDraft({ ...draft, incomingId: employee.id })}><Text style={[styles.checkBox, draft.incomingId === employee.id && styles.checkBoxOn]}>{draft.incomingId === employee.id ? '✓' : ''}</Text><Text style={styles.checkLabel}>{employee.name}{otherAssignments.length ? ` · also assigned to ${otherAssignments.map((admin) => admin.name).join(', ')}` : ' · unassigned'}</Text></Pressable>;
+                      })}
+                      <Text style={styles.caption}>The incoming employee keeps any existing admin assignments; the outgoing employee keeps assignments to other admins.</Text>
+                      <Button title="Replace employee" onPress={saveEmployeeReplacement} />
+                    </>}
+                    {modal === 'newAdmin' && <>
+                      {renderPersonalInfoFields('Email address', <Field label="Password assigned by Super Admin *" value={draft.password || ''} onChangeText={(value) => setDraft({ ...draft, password: value })} secureTextEntry error={draft.password !== undefined && !isValidStrongPassword(draft.password) ? 'Min 8 chars, 1 uppercase, 1 number, and 1 special character.' : ''} />)}
+                      <Field label="Job title *" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} error={draft.title !== undefined && !collapseSpaces(draft.title) ? 'Job title is required.' : ''} />
+                      <Field label="Monthly salary *" value={String(draft.salary ?? '')} onChangeText={(value) => setDraft({ ...draft, salary: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salary !== undefined && !(Number(draft.salary) > 0) ? 'Monthly salary must be greater than 0.' : ''} />
+                      {renderAdminPermissionFields()}
+                      {!adminPermissions({ modulePermissions: draft.modulePermissions }).length ? <Text style={{ color: COLORS.red, fontSize: 12, marginTop: -4, marginBottom: 8 }}>Select at least one module permission.</Text> : null}
+                      {renderBankInfoFields()}
+                      <Button title="Create admin account" onPress={saveNewAdmin} />
+                    </>}
+                    {modal === 'editAdmin' && <>
+                      {renderPersonalInfoFields('Email address', isSuper ? <Field label="Set / reset password" value={draft.newPassword || ''} onChangeText={(value) => setDraft({ ...draft, newPassword: value })} secureTextEntry /> : null)}
+                      <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
+                      {isSuper && renderAdminPermissionFields()}
+                      {renderBankInfoFields()}
+                      <Button title="Save changes" onPress={saveAdminProfile} />
+                    </>}
+                    {modal === 'adminAttendance' && <>
+                      <Text style={styles.bodyText}>Manually manage today’s attendance and allocated shift for {draft.name}. Use 24-hour HH:MM times.</Text>
+                      <Text style={styles.fieldLabel}>Attendance status</Text>
+                      <View style={styles.choiceRow}>{['Present', 'Late', 'On leave', 'Absent'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, attendance: status, ...(status === 'On leave' || status === 'Absent' ? { punchIn: '—', punchOut: '—', breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—' } : {}) })} style={[styles.choice, draft.attendance === status && styles.choiceActive]}><Text style={[styles.choiceText, draft.attendance === status && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
+                      {(draft.attendance === 'Present' || draft.attendance === 'Late') && <>
+                        <Field label="Allocated shift" value={draft.shift || ''} onChangeText={(value) => setDraft({ ...draft, shift: value })} placeholder="09:00 – 17:00" />
+                        <Field label="Punch in · HH:MM" value={draft.punchIn || ''} onChangeText={(value) => setDraft({ ...draft, punchIn: value })} placeholder="09:00" />
+                        <Field label="Punch out · HH:MM" value={draft.punchOut || ''} onChangeText={(value) => setDraft({ ...draft, punchOut: value })} placeholder="17:00" />
+                        <Field label="Break in · HH:MM" value={draft.breakIn || ''} onChangeText={(value) => setDraft({ ...draft, breakIn: value })} placeholder="12:30" />
+                        <Field label="Break out · HH:MM" value={draft.breakOut || ''} onChangeText={(value) => setDraft({ ...draft, breakOut: value })} placeholder="13:00" />
+                        <Field label="Lunch break out · HH:MM" value={draft.lunchOut || ''} onChangeText={(value) => setDraft({ ...draft, lunchOut: value })} placeholder="13:10" />
+                        <Field label="Lunch break in · HH:MM" value={draft.lunchIn || ''} onChangeText={(value) => setDraft({ ...draft, lunchIn: value })} placeholder="13:40" />
+                      </>}
+                      <Text style={styles.fieldLabel}>Leave record · Casual Leave excluded</Text>
+                      <View style={styles.choiceRow}>{['None', 'Annual', 'Sick', 'Emergency', 'Casual'].map((type) => <Pressable key={type} onPress={() => setDraft({ ...draft, leaveType: type })} style={[styles.choice, (draft.leaveType || 'None') === type && styles.choiceActive]}><Text style={[styles.choiceText, (draft.leaveType || 'None') === type && styles.choiceTextActive]}>{type}</Text></Pressable>)}</View>
+                      {(draft.leaveType || 'None') !== 'None' && <Field label="Leave days" value={draft.leaveDays || '0'} onChangeText={(value) => setDraft({ ...draft, leaveDays: value })} keyboardType="numeric" />}
+                      <Field label="Extra leave days · Casual Leave excluded" value={String(draft.extraLeaves ?? '0')} onChangeText={(value) => setDraft({ ...draft, extraLeaves: value })} keyboardType="numeric" />
+                      <Text style={styles.caption}>Extra leave days feed the admin salary deduction. Casual Leave is not included.</Text>
+                      <Button title="Save admin attendance" onPress={saveAdminAttendance} />
+                    </>}
+                    {modal === 'editEmployee' && <>
+                      <Field label="Employee ID" value={displayEmployeeId(draft)} editable={false} />
+                      {renderPersonalInfoFields('Email address', null, isSuper)}
+                      <Field label="Job title" value={draft.title || ''} onChangeText={(value) => setDraft({ ...draft, title: value })} />
+                      <Field label="Department" value={draft.department || ''} onChangeText={(value) => setDraft({ ...draft, department: value })} />
+                      <Field label="Shift" value={draft.shift || ''} onChangeText={(value) => setDraft({ ...draft, shift: value })} />
+                      {renderBankInfoFields()}
+                      <Button title="Save employee information" onPress={saveEmployee} />
+                    </>}
+                    {modal === 'attendance' && <>
+                      <Text style={styles.fieldLabel}>Attendance status</Text>
+                      <View style={styles.choiceRow}>{['Present', 'Late', 'On leave', 'Absent'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, attendance: status, ...(status === 'On leave' || status === 'Absent' ? { punchIn: '—', punchOut: '—', breakIn: '—', breakOut: '—', lunchOut: '—', lunchIn: '—' } : {}) })} style={[styles.choice, draft.attendance === status && styles.choiceActive]}><Text style={[styles.choiceText, draft.attendance === status && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
+                      {(draft.attendance === 'Present' || draft.attendance === 'Late') && <>
+                        <Field label="Punch in · HH:MM" value={draft.punchIn || ''} onChangeText={(value) => setDraft({ ...draft, punchIn: value })} placeholder="09:00" />
+                        <Field label="Punch out · HH:MM" value={draft.punchOut || ''} onChangeText={(value) => setDraft({ ...draft, punchOut: value })} placeholder="17:00" />
+                        <Field label="Break in · HH:MM" value={draft.breakIn || ''} onChangeText={(value) => setDraft({ ...draft, breakIn: value })} placeholder="12:30" />
+                        <Field label="Break out · HH:MM" value={draft.breakOut || ''} onChangeText={(value) => setDraft({ ...draft, breakOut: value })} placeholder="13:00" />
+                        <Field label="Lunch out · HH:MM" value={draft.lunchOut || ''} onChangeText={(value) => setDraft({ ...draft, lunchOut: value })} placeholder="13:10" />
+                        <Field label="Lunch in · HH:MM" value={draft.lunchIn || ''} onChangeText={(value) => setDraft({ ...draft, lunchIn: value })} placeholder="13:40" />
+                      </>}
+                      {draft.attendance === 'Present' && <Text style={styles.bodyText}>Record the employee’s available punch and break times.</Text>}
+                      {draft.attendance === 'Late' && <Text style={styles.bodyText}>{lateByMinutes(draft.punchIn, draft.shift) === null ? `Enter a punch-in time to compare with the ${draft.shift} shift.` : `Late by ${lateByMinutes(draft.punchIn, draft.shift)} minutes from the scheduled shift start.`}</Text>}
+                      <Text style={styles.fieldLabel}>Leave record</Text>
+                      <View style={styles.choiceRow}>{['None', 'Annual', 'Sick', 'Emergency', 'Casual'].map((type) => <Pressable key={type} onPress={() => setDraft({ ...draft, leaveType: type })} style={[styles.choice, (draft.leaveType || 'None') === type && styles.choiceActive]}><Text style={[styles.choiceText, (draft.leaveType || 'None') === type && styles.choiceTextActive]}>{type}</Text></Pressable>)}</View>
+                      {(draft.leaveType || 'None') !== 'None' && <Field label="Leave days" value={String(draft.leaveDays || '0')} onChangeText={(value) => setDraft({ ...draft, leaveDays: value })} keyboardType="numeric" />}
+                      <Field label="Extra leave days" value={String(draft.extraLeaves || '0')} onChangeText={(value) => setDraft({ ...draft, extraLeaves: value })} keyboardType="numeric" />
+                      {draft.attendance === 'On leave' && <View style={styles.notice}><Text style={styles.noticeTitle}>On leave</Text><Text style={styles.noticeText}>Punch and break times will be cleared. Recorded non-casual leave: {(draft.leaves || []).filter((leave) => leave.type !== 'Casual').map((leave) => `${leave.type} (${leave.days} day${leave.days === 1 ? '' : 's'})`).join(', ') || 'none'} · {countedLeaveDays(draft.leaves || [])} total days.</Text></View>}
+                      {draft.attendance === 'Absent' && <View style={styles.notice}><Text style={styles.noticeTitle}>Absent</Text><Text style={styles.noticeText}>No punch or break times apply. Existing times will be cleared when you save.</Text></View>}
+                      <Button title="Save attendance and times" onPress={saveAttendance} />
+                    </>}
+                    {modal === 'employeeDetail' && selectedEmployee && <>
+                      <View style={styles.detailBlock}><Text style={styles.detailLabel}>EMPLOYEE</Text><Text style={styles.detailValue}>{selectedEmployee.name} · {displayEmployeeId(selectedEmployee)} · {selectedEmployee.title}</Text><Text style={styles.bodyText}>{selectedEmployee.email} · {selectedEmployee.phone}</Text><Text style={styles.bodyText}>{selectedEmployee.department} · Shift {selectedEmployee.shift}</Text>{isSuper && <><Text style={styles.bodyText}>DOB {selectedEmployee.dob || '—'} · Gender {selectedEmployee.gender || '—'}</Text><Text style={styles.bodyText}>Address: {selectedEmployee.residentialAddress || '—'}</Text><Text style={styles.bodyText}>Emergency: {selectedEmployee.emergencyContact || '—'}</Text><Text style={styles.bodyText}>Aadhaar: {selectedEmployee.aadhaarNumber || '—'} · PAN: {selectedEmployee.panNumber || '—'}</Text></>}</View>
+                      {isSuper && <View style={styles.detailBlock}><Text style={styles.detailLabel}>BANK INFORMATION</Text><Text style={styles.detailValue}>{selectedEmployee.bankDetails?.accountHolderName || selectedEmployee.name} · {selectedEmployee.bankDetails?.bankName || '—'}</Text><Text style={styles.bodyText}>A/C {selectedEmployee.bankDetails?.accountNumber || '—'} ({selectedEmployee.bankDetails?.accountType || '—'})</Text><Text style={styles.bodyText}>IFSC {selectedEmployee.bankDetails?.ifscCode || '—'} · Branch {selectedEmployee.bankDetails?.branchName || '—'}</Text></View>}
+                      <View style={styles.detailBlock}><Text style={styles.detailLabel}>LEAVES · CL EXCLUDED</Text><Text style={styles.detailValue}>{countedLeaveDays(selectedEmployee.leaves)} days · {emergencyDays(selectedEmployee.leaves)} emergency</Text><Text style={styles.bodyText}>Casual leave is excluded from the total.</Text></View>
+                      {renderAttendanceCalendar(selectedEmployee)}
+                      {isSuper && <Button title="Edit personal information" variant="soft" onPress={() => showModal('editEmployee', { ...selectedEmployee })} />}
+                      <Button title={isSuper ? 'Edit daily attendance' : 'Edit daily attendance, leave and extra leave'} variant="outline" onPress={() => showModal('attendance', { ...selectedEmployee, leaveType: 'None', leaveDays: '0', extraLeaves: String(employeeExtraLeaveDays(selectedEmployee)) })} />
+                    </>}
+                    {modal === 'loanEdit' && isSuper && <>
+                      {!draft.loanId ? <>
+                        <Text style={styles.fieldLabel}>Loan recipient type</Text>
+                        <View style={styles.choiceRow}>{[
+                          { value: 'employee', label: 'Employee' },
+                          { value: 'admin', label: 'Admin' },
+                        ].map((option) => <Pressable key={option.value} onPress={() => setDraft({ ...draft, personType: option.value, personId: '', personIds: [] })} style={[styles.choice, draft.personType === option.value && styles.choiceActive]}>
+                          <Text style={[styles.choiceText, draft.personType === option.value && styles.choiceTextActive]}>{option.label}</Text>
+                        </Pressable>)}</View>
+                        <LoanRecipientPicker
+                          personType={draft.personType || 'employee'}
+                          people={draft.personType === 'admin' ? activeAdmins : activeEmployees}
+                          selectedIds={Array.isArray(draft.personIds) ? draft.personIds : (draft.personId ? [draft.personId] : [])}
+                          onChangeSelectedIds={(personIds) => setDraft({ ...draft, personIds, personId: personIds[0] || '' })}
+                          loanBalanceFn={loanBalance}
+                        />
+                      </> : <View style={styles.notice}>
+                        <Text style={styles.noticeTitle}>{loanEditPerson?.name || 'Loan recipient'} · {draft.personType === 'employee' ? displayEmployeeId(loanEditPerson) : displayAdminId(loanEditPerson)} · {draft.personType === 'employee' ? 'Employee' : 'Admin'}</Text>
+                        <Text style={styles.noticeText}>Update the existing loan record. Payroll repayment history is retained.</Text>
+                      </View>}
+                      <Field
+                        label="Loan amount (INR) *"
+                        value={String(draft.loanAmount || '')}
+                        onChangeText={(value) => {
+                          const cleanAmount = value.replace(/\D/g, '');
+                          const monthly = Number(cleanAmount) > 0 && Number(draft.repaymentMonths) > 0
+                            ? (Number(cleanAmount) / Number(draft.repaymentMonths)).toFixed(2)
+                            : '';
+                          setDraft({ ...draft, loanAmount: cleanAmount, monthlyRepayment: monthly });
+                        }}
+                        keyboardType="numeric"
+                        error={draft.loanAmount !== undefined && !(Number(draft.loanAmount) > 0) ? 'Enter a valid loan amount (numbers only, greater than 0).' : ''}
+                      />
+                      <DatePickerField
+                        label="Loan issue date *"
+                        value={String(draft.loanIssueDate || '')}
+                        onChangeText={(value) => setDraft({ ...draft, loanIssueDate: String(value || '').replace(/[^0-9-]/g, '').slice(0, 10) })}
+                        maxDate={liveDate}
+                        defaultDate={liveDate}
+                        calendarLabel="loan issue date"
+                        error={draft.loanIssueDate !== undefined && (!isValidLocalDateKey(String(draft.loanIssueDate || '').trim()) || String(draft.loanIssueDate || '').trim() > liveDate) ? 'Enter a valid issue date in YYYY-MM-DD format (future dates not allowed).' : ''}
+                      />
+                      <Field
+                        label="Repayment duration (months, max 60) *"
+                        value={String(draft.repaymentMonths || '')}
+                        onChangeText={(value) => {
+                          const cleanMonths = value.replace(/\D/g, '');
+                          const monthly = Number(draft.loanAmount) > 0 && Number(cleanMonths) > 0
+                            ? (Number(draft.loanAmount) / Number(cleanMonths)).toFixed(2)
+                            : '';
+                          setDraft({ ...draft, repaymentMonths: cleanMonths, monthlyRepayment: monthly });
+                        }}
+                        keyboardType="numeric"
+                        error={draft.repaymentMonths !== undefined && (!(Number(draft.repaymentMonths) > 0) || Number(draft.repaymentMonths) > 60) ? 'Enter a valid duration between 1 and 60 months.' : ''}
+                      />
+                      <Field
+                        label="Monthly repayment amount (INR)"
+                        value={Number(draft.loanAmount) > 0 && Number(draft.repaymentMonths) > 0 ? (Number(draft.loanAmount) / Number(draft.repaymentMonths)).toFixed(2) : ''}
+                        editable={false}
+                        placeholder="Auto-calculated (Loan Amount ÷ Duration)"
+                      />
+                      <Field
+                        label="Reason / remarks *"
+                        value={draft.loanReason || ''}
+                        onChangeText={(value) => setDraft({ ...draft, loanReason: value })}
+                        multiline
+                        error={draft.loanReason !== undefined && !String(draft.loanReason || '').trim() ? 'Reason / remarks is required.' : ''}
+                      />
+                      {Number(draft.loanAmount) > 0 && Number(draft.monthlyRepayment) > 0 && Number(draft.repaymentMonths) > 0 && <Text style={styles.caption}>Scheduled installments: {Math.ceil(Number(draft.loanAmount) / Number(draft.monthlyRepayment))}; final installment is capped at the remaining balance.</Text>}
+                      <View style={styles.rowActions}>
+                        <Button title={draft.loanId ? 'Save loan changes' : 'Record loan'} small onPress={saveLoanRecord} />
+                        <Button title="Cancel" variant="outline" small onPress={() => setModal(null)} />
+                      </View>
+                    </>}
+                    {modal === 'payroll' && <>
+                      <Text style={styles.bodyText}>For {draft.name}. Amounts are monthly INR values.</Text>
+                      {!isSuper && <View style={styles.notice}><Text style={styles.noticeTitle}>Super Admin review required</Text><Text style={styles.noticeText}>Your changes are submitted for approval. Payroll records and payment status remain unchanged until approved.</Text></View>}
+                      <Field label="Base salary" value={String(draft.base ?? '')} onChangeText={(value) => { const clean = value.replace(/\D/g, ''); setDraft({ ...draft, base: clean, extraLeaveDeduction: String(calculateExtraLeaveDeduction(clean, draft.extraLeaves)) }); }} keyboardType="numeric" error={draft.base !== undefined && !String(draft.base).trim() ? 'Enter a valid base salary (numbers only).' : ''} />
+                      <Field label="Overtime earnings" value={String(draft.overtime ?? '')} onChangeText={(value) => setDraft({ ...draft, overtime: value.replace(/\D/g, '') })} keyboardType="numeric" editable={false} />
+                      <Field label="ESI deduction" value={String(draft.esi ?? '')} onChangeText={(value) => setDraft({ ...draft, esi: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.esi !== undefined && !String(draft.esi).trim() ? 'Enter a valid ESI deduction (numbers only).' : ''} />
+                      <Field label="PF deduction" value={String(draft.pf ?? '')} onChangeText={(value) => setDraft({ ...draft, pf: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.pf !== undefined && !String(draft.pf).trim() ? 'Enter a valid PF deduction (numbers only).' : ''} />
+                      <Field label="Extra leave days" value={String(draft.extraLeaves ?? '0')} onChangeText={(value) => { const clean = value.replace(/\D/g, ''); setDraft({ ...draft, extraLeaves: clean, extraLeaveDeduction: String(calculateExtraLeaveDeduction(draft.base, clean)) }); }} keyboardType="numeric" />
+                      <Field label="Extra leave deduction" value={Number(draft.extraLeaves) > 0 ? String(draft.extraLeaveDeduction ?? '0') : '0'} onChangeText={(value) => setDraft({ ...draft, extraLeaveDeduction: Number(draft.extraLeaves) > 0 ? value.replace(/\D/g, '') : '0' })} keyboardType="numeric" />
+                      {(isSuper || hasLoanAccess) && loanBalance(draft) > 0 && <View style={styles.loanSummary}>
+                        <Text style={styles.fieldLabel}>Employee loan</Text>
+                        <Text style={styles.bodyText}>Original loan: {money(draft.loanPrincipal)} · Remaining balance: {money(loanBalance(draft))}</Text>
+                        <Text style={styles.bodyText}>Monthly repayment: {money(draft.loanMonthlyRepayment || payrollDraftLoanDeduction(draft, payrollMonth))} · starts {draft.loanStartMonth || payrollMonth} · {loanMonthsRemaining(draft)} months remaining</Text>
+                        <Text style={styles.bodyText}>This month’s salary deduction: {money(payrollDraftLoanDeduction(draft, payrollMonth))}</Text>
+                      </View>}
+                      {isSuper && <>
+                        <Text style={styles.fieldLabel}>Payment status</Text>
+                        <View style={styles.choiceRow}>{['Pending', 'Paid'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, paid: status === 'Paid' })} style={[styles.choice, (!!draft.paid) === (status === 'Paid') && styles.choiceActive]}><Text style={[styles.choiceText, (!!draft.paid) === (status === 'Paid') && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
+                        <PaymentMethodFields
+                          method={draft.paymentMethod || ''}
+                          details={draft.paymentDetails || {}}
+                          amount={payrollDraftNetSalary(draft, payrollMonth)}
+                          bankDetails={employees.find((employee) => employee.id === draft.id)?.bankDetails}
+                          onBankDetailsUpdate={(bankDetails) => savePayrollBankDetails('employee', draft.id, bankDetails)}
+                          onMethodChange={(paymentMethod) => setDraft({ ...draft, paymentMethod, paymentDetails: { ...(draft.paymentDetails || {}), paymentDate: draft.paymentDetails?.paymentDate || currentDate() } })}
+                          onDetailsChange={(paymentDetails) => setDraft({ ...draft, paymentDetails })}
+                        />
+                      </>}
+                      <Text style={styles.calculatedNet}>Calculated net salary: {money(payrollDraftNetSalary(draft, payrollMonth))}</Text>
+                      <View style={styles.rowActions}>
+                        <Button title="Save" small onPress={() => savePayroll()} />
+                        <Button title="Cancel" variant="outline" small onPress={() => setModal(null)} />
+                      </View>
+                    </>}
+                    {modal === 'adminSalary' && <>
+                      <Field label="Monthly salary" value={String(draft.salaryText || '')} onChangeText={(value) => setDraft({ ...draft, salaryText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salaryText !== undefined && !String(draft.salaryText).trim() ? 'Enter a valid monthly salary (numbers only).' : ''} />
+                      <Field label="Overtime earnings (calculated automatically)" value={money(overtimeBonus(draft))} editable={false} />
+                      <Field label="ESI deduction" value={String(draft.esiText ?? '0')} onChangeText={(value) => setDraft({ ...draft, esiText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.esiText !== undefined && !String(draft.esiText).trim() ? 'Enter a valid ESI deduction (numbers only).' : ''} />
+                      <Field label="PF deduction" value={String(draft.pfText ?? '0')} onChangeText={(value) => setDraft({ ...draft, pfText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.pfText !== undefined && !String(draft.pfText).trim() ? 'Enter a valid PF deduction (numbers only).' : ''} />
+                      <Field label="Extra leave days (from admin attendance; Casual Leave excluded)" value={String(draft.extraLeaveText ?? '0')} editable={false} />
+                      <Field label="Extra leave deduction" value={Number(draft.extraLeaveText) > 0 ? String(calculateExtraLeaveDeduction(draft.salaryText, draft.extraLeaveText)) : '0'} editable={false} />
+                      {loanBalance(draft) > 0 && <View style={styles.loanSummary}>
+                        <Text style={styles.fieldLabel}>Admin loan</Text>
+                        <Text style={styles.bodyText}>Original loan: {money(draft.loanPrincipal)} · Remaining balance: {money(loanBalance(draft))}</Text>
+                        <Text style={styles.bodyText}>Monthly repayment: {money(draft.loanMonthlyRepayment || payrollDraftLoanDeduction(draft, payrollMonth))} · starts {draft.loanStartMonth || payrollMonth} · {loanMonthsRemaining(draft)} months remaining</Text>
+                        <Text style={styles.bodyText}>This month’s salary deduction: {money(payrollDraftLoanDeduction(draft, payrollMonth))}</Text>
+                      </View>}
+                      <Text style={styles.fieldLabel}>Payment status</Text><View style={styles.choiceRow}>{['Pending', 'Paid'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, paid: status === 'Paid' })} style={[styles.choice, (!!draft.paid) === (status === 'Paid') && styles.choiceActive]}><Text style={[styles.choiceText, (!!draft.paid) === (status === 'Paid') && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
                       <PaymentMethodFields
                         method={draft.paymentMethod || ''}
                         details={draft.paymentDetails || {}}
-                        amount={payrollDraftNetSalary(draft, payrollMonth)}
-                        bankDetails={employees.find((employee) => employee.id === draft.id)?.bankDetails}
-                        onBankDetailsUpdate={(bankDetails) => savePayrollBankDetails('employee', draft.id, bankDetails)}
+                        amount={payrollDraftAdminNetSalary(draft, payrollMonth)}
+                        bankDetails={admins.find((admin) => admin.id === draft.id)?.bankDetails}
+                        onBankDetailsUpdate={(bankDetails) => savePayrollBankDetails('admin', draft.id, bankDetails)}
                         onMethodChange={(paymentMethod) => setDraft({ ...draft, paymentMethod, paymentDetails: { ...(draft.paymentDetails || {}), paymentDate: draft.paymentDetails?.paymentDate || currentDate() } })}
                         onDetailsChange={(paymentDetails) => setDraft({ ...draft, paymentDetails })}
                       />
+                      <View style={styles.rowActions}>
+                        <Button title="Save" small onPress={() => saveAdminSalary()} />
+                        <Button title="Cancel" variant="outline" small onPress={() => setModal(null)} />
+                      </View>
                     </>}
-                    <Text style={styles.calculatedNet}>Calculated net salary: {money(payrollDraftNetSalary(draft, payrollMonth))}</Text>
-                    <View style={styles.rowActions}>
-                      <Button title="Save" small onPress={() => savePayroll()} />
-                      <Button title="Cancel" variant="outline" small onPress={() => setModal(null)} />
-                    </View>
-                  </>}
-                  {modal === 'adminSalary' && <>
-                    <Field label="Monthly salary" value={String(draft.salaryText || '')} onChangeText={(value) => setDraft({ ...draft, salaryText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.salaryText !== undefined && !String(draft.salaryText).trim() ? 'Enter a valid monthly salary (numbers only).' : ''} />
-                    <Field label="Overtime earnings (calculated automatically)" value={money(overtimeBonus(draft))} editable={false} />
-                    <Field label="ESI deduction" value={String(draft.esiText ?? '0')} onChangeText={(value) => setDraft({ ...draft, esiText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.esiText !== undefined && !String(draft.esiText).trim() ? 'Enter a valid ESI deduction (numbers only).' : ''} />
-                    <Field label="PF deduction" value={String(draft.pfText ?? '0')} onChangeText={(value) => setDraft({ ...draft, pfText: value.replace(/\D/g, '') })} keyboardType="numeric" error={draft.pfText !== undefined && !String(draft.pfText).trim() ? 'Enter a valid PF deduction (numbers only).' : ''} />
-                    <Field label="Extra leave days (from admin attendance; Casual Leave excluded)" value={String(draft.extraLeaveText ?? '0')} editable={false} />
-                    <Field label="Extra leave deduction" value={Number(draft.extraLeaveText) > 0 ? String(calculateExtraLeaveDeduction(draft.salaryText, draft.extraLeaveText)) : '0'} editable={false} />
-                    {loanBalance(draft) > 0 && <View style={styles.loanSummary}>
-                      <Text style={styles.fieldLabel}>Admin loan</Text>
-                      <Text style={styles.bodyText}>Original loan: {money(draft.loanPrincipal)} · Remaining balance: {money(loanBalance(draft))}</Text>
-                      <Text style={styles.bodyText}>Monthly repayment: {money(draft.loanMonthlyRepayment || payrollDraftLoanDeduction(draft, payrollMonth))} · starts {draft.loanStartMonth || payrollMonth} · {loanMonthsRemaining(draft)} months remaining</Text>
-                      <Text style={styles.bodyText}>This month’s salary deduction: {money(payrollDraftLoanDeduction(draft, payrollMonth))}</Text>
-                    </View>}
-                    <Text style={styles.fieldLabel}>Payment status</Text><View style={styles.choiceRow}>{['Pending', 'Paid'].map((status) => <Pressable key={status} onPress={() => setDraft({ ...draft, paid: status === 'Paid' })} style={[styles.choice, (!!draft.paid) === (status === 'Paid') && styles.choiceActive]}><Text style={[styles.choiceText, (!!draft.paid) === (status === 'Paid') && styles.choiceTextActive]}>{status}</Text></Pressable>)}</View>
-                    <PaymentMethodFields
-                      method={draft.paymentMethod || ''}
-                      details={draft.paymentDetails || {}}
-                      amount={payrollDraftAdminNetSalary(draft, payrollMonth)}
-                      bankDetails={admins.find((admin) => admin.id === draft.id)?.bankDetails}
-                      onBankDetailsUpdate={(bankDetails) => savePayrollBankDetails('admin', draft.id, bankDetails)}
-                      onMethodChange={(paymentMethod) => setDraft({ ...draft, paymentMethod, paymentDetails: { ...(draft.paymentDetails || {}), paymentDate: draft.paymentDetails?.paymentDate || currentDate() } })}
-                      onDetailsChange={(paymentDetails) => setDraft({ ...draft, paymentDetails })}
-                    />
-                    <View style={styles.rowActions}>
-                      <Button title="Save" small onPress={() => saveAdminSalary()} />
-                      <Button title="Cancel" variant="outline" small onPress={() => setModal(null)} />
-                    </View>
-                  </>}
-                </ScrollView>
-              </View></View>
-            </>}
-        </Modal>
-      </View>
-    </MotionContext.Provider>
+                  </ScrollView>
+                </AnimatedModalCard></View>
+              </>}
+          </Modal>
+        </View>
+      </MotionContext.Provider>
+    </ThemeContext.Provider>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (COLORS, isDark) => StyleSheet.create({
   app: { flex: 1, flexDirection: 'row', backgroundColor: COLORS.canvas },
+  welcomePage: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: '#030610' },
+  welcomeVideo: { width: '100%', height: '100%', display: 'block', objectFit: 'contain', backgroundColor: '#030610' },
+  introVideoError: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  introVideoErrorText: { color: COLORS.white, fontSize: 18, textAlign: 'center', marginBottom: 18 },
+  introVideoContinueButton: { paddingVertical: 12, paddingHorizontal: 20, borderRadius: 10, backgroundColor: COLORS.blue },
+  introVideoContinueText: { color: COLORS.white, fontSize: 15, fontWeight: '700' },
+  nativeIntroFallback: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  nativeIntroLogo: { width: '100%', maxWidth: 500, height: 300 },
   loginPage: { flex: 1, backgroundColor: COLORS.canvas },
   loginPageScroll: { flex: 1, width: '100%' },
   loginPageContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
@@ -5454,7 +6323,6 @@ const styles = StyleSheet.create({
   loginBrandLogo: { width: 250, height: 167 },
   loginBrandLogoCompact: { width: 170, height: 113 },
   loginShowcaseCopyBlock: { maxWidth: 390, zIndex: 1 },
-  loginShowcaseEyebrow: { color: '#F5E900', fontSize: 9, fontWeight: '800', letterSpacing: 1.4, marginBottom: 13 },
   loginShowcaseTitle: { color: COLORS.white, fontSize: 36, lineHeight: 43, fontWeight: '800', letterSpacing: -1 },
   loginShowcaseTitleCompact: { color: COLORS.white, fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
   loginShowcaseCopy: { color: '#FFFFFF', fontSize: 13, lineHeight: 20, marginTop: 11, maxWidth: 330 },
@@ -5470,56 +6338,198 @@ const styles = StyleSheet.create({
   loginTitle: { color: COLORS.ink, fontSize: 31, fontWeight: '800', marginTop: 10, letterSpacing: -0.9 },
   loginLead: { color: COLORS.muted, fontSize: 14, marginTop: 8, marginBottom: 22 },
   field: { marginBottom: 14 },
+  fieldCompact: { marginBottom: 9 },
   fieldLabel: { color: COLORS.ink, fontWeight: '700', fontSize: 12, marginBottom: 7 },
+  fieldLabelCompact: { fontSize: 10, marginBottom: 5 },
   input: { height: 46, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, paddingHorizontal: 13, color: COLORS.ink, fontSize: 14, backgroundColor: COLORS.white },
+  inputCompact: { height: 36, fontSize: 12 },
   inputMotion: { transitionProperty: 'border-color, box-shadow', transitionDuration: '150ms', transitionTimingFunction: 'ease-out' },
   inputFocused: { borderColor: COLORS.blue, shadowColor: COLORS.blue, shadowOpacity: 0.12, shadowRadius: 4, shadowOffset: { width: 0, height: 0 } },
   inputWithAction: { position: 'relative' },
   inputWithActionField: { paddingRight: 70 },
   passwordVisibility: { position: 'absolute', right: 4, top: 0, height: 46, justifyContent: 'center', paddingHorizontal: 12 },
+  passwordVisibilityCompact: { position: 'absolute', right: 4, top: 0, height: 36, justifyContent: 'center', paddingHorizontal: 12 },
   passwordVisibilityText: { color: COLORS.blue, fontSize: 12, fontWeight: '700' },
   inputMultiline: { height: 88, paddingTop: 11, textAlignVertical: 'top' },
   button: { minHeight: 42, paddingHorizontal: 17, borderRadius: 9, backgroundColor: COLORS.blue, alignItems: 'center', justifyContent: 'center', marginTop: 9, flexDirection: 'row' },
   motionTransition: { transitionProperty: 'transform, opacity, background-color, border-color, box-shadow', transitionDuration: '160ms', transitionTimingFunction: 'cubic-bezier(0.2, 0, 0, 1)' },
   buttonSmall: { minHeight: 34, paddingHorizontal: 12, marginTop: 0, marginRight: 7 },
-  button_primary: { backgroundColor: COLORS.blue, shadowColor: COLORS.blue, shadowOpacity: 0.16, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  button_primary: { backgroundColor: '#4F46E5', ...(Platform.OS === 'web' ? { backgroundImage: 'linear-gradient(90deg, #3B82F6 0%, #6366F1 55%, #7C3AED 100%)' } : {}), shadowColor: '#4F46E5', shadowOpacity: 0.24, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
   button_soft: { backgroundColor: COLORS.paleBlue },
   button_outline: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.blue },
   button_danger: { backgroundColor: COLORS.paleRed },
   buttonDisabled: { opacity: 0.5 },
   buttonHover: { opacity: 0.94, transform: [{ translateY: -1 }] },
   buttonPressed: { opacity: 0.82, transform: [{ scale: 0.98 }] },
-  buttonText: { fontWeight: '700', fontSize: 13, color: COLORS.white, letterSpacing: 0.1 },
+  buttonText: { fontWeight: '700', fontSize: 13, color: '#FFFFFF', letterSpacing: 0.1 },
   buttonTextSmall: { fontSize: 11 },
-  buttonText_primary: { color: COLORS.white },
+  buttonText_primary: { color: '#FFFFFF' },
   buttonText_soft: { color: COLORS.blue },
   buttonText_outline: { color: COLORS.blue },
   buttonText_danger: { color: COLORS.red },
   loginError: { color: COLORS.red, fontSize: 12, marginBottom: 5, backgroundColor: COLORS.paleRed, padding: 10, borderRadius: 8 },
   loginSecurity: { color: COLORS.muted, fontSize: 11, lineHeight: 17, marginTop: 17, textAlign: 'center' },
   prototypeNote: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 14, textAlign: 'center' },
-  sidebar: { width: 248, backgroundColor: COLORS.navy, borderRightWidth: 1, borderRightColor: '#3A85BE', paddingHorizontal: 18, paddingTop: 25, paddingBottom: 18 },
-  sidebarBrandLogo: { width: 190, height: 127 },
-  compactBrandLogo: { width: 70, height: 47 },
-  navLabel: { color: COLORS.white, letterSpacing: 1.3, fontSize: 9, fontWeight: '800', marginTop: 42, marginBottom: 13, paddingLeft: 10 },
-  navItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 11, borderRadius: 9, marginBottom: 5 },
-  navItemHover: { backgroundColor: 'rgba(255,255,255,0.09)', transform: [{ translateX: 2 }] },
-  navItemActive: { backgroundColor: COLORS.yellow },
-  navIcon: { fontSize: 15, width: 25, color: COLORS.white, fontWeight: '700' },
-  navIconActive: { color: COLORS.ink },
-  navText: { fontSize: 13, color: COLORS.white, fontWeight: '600' },
-  navTextActive: { color: COLORS.ink, fontWeight: '700' },
-  sidebarFoot: { marginTop: 'auto', borderTopWidth: 1, borderTopColor: '#3A85BE', paddingTop: 17, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  signedAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#EAF4FB', alignItems: 'center', justifyContent: 'center' },
-  signedAvatarText: { color: COLORS.blue, fontSize: 11, fontWeight: '800' },
+  animatedLoginPage: { flex: 1, minHeight: '100%', backgroundColor: '#030A18', position: 'relative' },
+  animatedLoginPageLight: { backgroundColor: '#EEF4FB' },
+  animatedLoginBgImage: { opacity: 0.96 },
+  animatedLoginBgImageLight: { opacity: 1 },
+  loginBgOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(3, 9, 24, 0.24)' },
+  loginBgOverlayLight: { backgroundColor: 'rgba(241, 246, 255, 0.05)' },
+  animatedLoginScrollContent: { flexGrow: 1, justifyContent: 'space-between', paddingHorizontal: 40, paddingTop: 22, paddingBottom: 18 },
+  animatedLoginScrollContentCompact: { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 16 },
+  loginHeaderBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  loginHeaderBarCompact: { marginBottom: 18 },
+  animatedLoginBrand: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  loginBrandRingOuter: { width: 34, height: 34, borderRadius: 17, borderWidth: 3, borderColor: '#38BDF8', alignItems: 'center', justifyContent: 'center', shadowColor: '#38BDF8', shadowOpacity: 0.55, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
+  loginBrandRingInner: { width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#818CF8' },
+  loginBrandName: { color: '#F8FAFC', fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
+  loginBrandTagline: { color: '#94A3B8', fontSize: 9, fontWeight: '600', letterSpacing: 0.2, marginTop: 1 },
+  loginTopNavigation: { flexDirection: 'row', alignItems: 'center', gap: 26 },
+  loginTopNavigationCompact: { gap: 14 },
+  loginNavItem: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+  loginNavItemActive: { color: '#FFFFFF', fontWeight: '700' },
+  loginNavMoonWrap: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(148, 163, 184, 0.16)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.28)', alignItems: 'center', justifyContent: 'center' },
+  loginNavMoonWrapLight: { backgroundColor: 'rgba(255, 255, 255, 0.88)', borderColor: 'rgba(59, 130, 246, 0.25)', shadowColor: '#1E293B', shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
+  loginNavMoon: { color: '#E2E8F0', fontSize: 15 },
+  loginNavMoonLight: { color: '#F59E0B', fontSize: 16 },
+  loginMainGrid: { flex: 1, width: '100%', maxWidth: 1240, alignSelf: 'center', alignItems: 'center' },
+  loginMainGridWide: { flexDirection: 'row', justifyContent: 'space-between', gap: 36, paddingVertical: 12 },
+  loginMainGridCompact: { flexDirection: 'column', justifyContent: 'center', gap: 24, paddingVertical: 8 },
+  printerShowcase: { justifyContent: 'space-between' },
+  printerShowcaseWide: { flex: 1, minHeight: 520, paddingTop: 8, paddingBottom: 28 },
+  printerShowcaseCompact: { width: '100%', gap: 18 },
+  printerHeadlineWrap: { maxWidth: 460 },
+  printerHeadline: { color: '#F8FAFC', fontSize: 44, lineHeight: 50, fontWeight: '800', letterSpacing: -1.1 },
+  printerHeadlineCompact: { fontSize: 32, lineHeight: 38 },
+  printerHeadlineAccent: { color: '#9D8CFF' },
+  printerSubheading: { color: '#CBD5E1', fontSize: 15, lineHeight: 22, marginTop: 14 },
+  printerHeroSpacer: { minHeight: 12 },
+  printerHeroSpacerCompact: { minHeight: 16 },
+  loginLogoWrap: { alignSelf: 'flex-start', marginLeft: 44, width: '78%', maxWidth: 560, paddingVertical: 16, paddingHorizontal: 22, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(8, 17, 38, 0.45)', borderWidth: 1, borderColor: 'rgba(125, 165, 225, 0.16)', ...(Platform.OS === 'web' ? { backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)' } : {}) },
+  loginLogoWrapLight: { backgroundColor: 'rgba(15, 23, 42, 0.88)', borderColor: 'rgba(59, 130, 246, 0.25)', shadowColor: '#0F172A', shadowOpacity: 0.14, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  loginLogoWrapCompact: { alignSelf: 'center', marginLeft: 0, width: '100%', maxWidth: 340, paddingVertical: 8, paddingHorizontal: 14 },
+  loginBrandLogoImg: { width: '100%', height: 270 },
+  loginBrandLogoImgCompact: { width: '100%', height: 150 },
+  printerFeatureRow: { flexDirection: 'row', gap: 18, marginLeft: 44, width: '78%', maxWidth: 560, marginBottom: 14 },
+  printerFeatureRowCompact: { flexWrap: 'wrap', marginLeft: 0, width: '100%', maxWidth: '100%' },
+  printerFeatureCard: { flex: 1, minWidth: 140, minHeight: 118, backgroundColor: 'rgba(10, 20, 44, 0.62)', borderWidth: 1, borderColor: 'rgba(125, 165, 225, 0.2)', borderRadius: 14, paddingVertical: 20, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  printerFeatureCardLight: { backgroundColor: 'rgba(255, 255, 255, 0.84)', borderColor: 'rgba(59, 130, 246, 0.18)', shadowColor: '#1E293B', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 } },
+  printerFeatureCardCompact: { minWidth: '45%', minHeight: 88, paddingVertical: 12, paddingHorizontal: 10 },
+  printerFeatureIconWrap: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(59, 130, 246, 0.14)', alignItems: 'center', justifyContent: 'center' },
+  printerFeatureIconWrapLight: { backgroundColor: 'rgba(59, 130, 246, 0.12)' },
+  printerFeatureIcon: { fontSize: 16, fontWeight: '700' },
+  printerFeatureLabel: { color: '#E2E8F0', fontSize: 12, lineHeight: 17, fontWeight: '600', textAlign: 'center' },
+  printerFeatureLabelLight: { color: '#1E293B' },
+  loginRightColumn: { alignItems: 'center' },
+  loginRightColumnWide: { width: 410 },
+  loginRightColumnCompact: { width: '100%', maxWidth: 430 },
+  hrmsLoginBanner: { width: '100%', alignItems: 'center', marginBottom: 16 },
+  hrmsLoginTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  hrmsLoginTitlePrimary: { color: '#F8FAFC', fontSize: 30, fontWeight: '900', letterSpacing: 3.5 },
+  hrmsLoginTitlePrimaryLight: { color: '#0F172A' },
+  hrmsLoginTitleAccent: { color: '#818CF8', fontSize: 30, fontWeight: '900', letterSpacing: 3.5 },
+  hrmsLoginTitleAccentLight: { color: '#4F46E5' },
+  hrmsLoginAccentBar: { width: 96, height: 4, borderRadius: 2, backgroundColor: '#6366F1', marginTop: 8 },
+  hrmsLoginAccentBarWeb: { backgroundImage: 'linear-gradient(90deg, #38BDF8 0%, #6366F1 55%, #A855F7 100%)' },
+  animatedLoginCard: { backgroundColor: 'rgba(11, 21, 46, 0.78)', borderRadius: 20, borderWidth: 1, borderColor: 'rgba(133, 169, 225, 0.24)', shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 32, shadowOffset: { width: 0, height: 18 }, elevation: 14 },
+  animatedLoginCardLight: { backgroundColor: 'rgba(255, 255, 255, 0.88)', borderColor: 'rgba(59, 130, 246, 0.22)', shadowColor: '#1E293B', shadowOpacity: 0.14, shadowRadius: 28, shadowOffset: { width: 0, height: 14 } },
+  animatedLoginCardWide: { width: 410, paddingHorizontal: 34, paddingVertical: 34 },
+  animatedLoginCardCompact: { width: '100%', maxWidth: 430, padding: 24 },
+  animatedLoginTitle: { color: '#F8FAFC', fontSize: 27, lineHeight: 33, fontWeight: '800', letterSpacing: -0.5 },
+  animatedLoginTitleLight: { color: '#0F172A' },
+  animatedLoginLead: { color: '#9FB3D1', fontSize: 13, lineHeight: 18, marginTop: 4, marginBottom: 22 },
+  animatedLoginLeadLight: { color: '#475569' },
+  darkInputGroup: { flexDirection: 'row', alignItems: 'center', height: 46, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(95, 130, 185, 0.34)', backgroundColor: 'rgba(17, 30, 58, 0.86)', paddingHorizontal: 13, marginBottom: 14 },
+  lightInputGroup: { borderColor: '#CBD5E1', backgroundColor: 'rgba(241, 245, 249, 0.92)' },
+  darkInputLeadingIcon: { color: '#94A3B8', fontSize: 14, marginRight: 10 },
+  lightInputIcon: { color: '#475569' },
+  darkGlassInput: { flex: 1, color: '#F8FAFC', fontSize: 14, height: '100%', ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}) },
+  lightGlassInput: { color: '#0F172A' },
+  darkInputTrailingBtn: { paddingLeft: 10, paddingVertical: 6, justifyContent: 'center', alignItems: 'center' },
+  darkInputTrailingIcon: { color: '#94A3B8', fontSize: 14 },
+  loginOptionsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, marginBottom: 16 },
+  rememberOption: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  rememberBox: { width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: '#64748B', alignItems: 'center', justifyContent: 'center' },
+  rememberBoxLight: { borderColor: '#94A3B8', backgroundColor: '#FFFFFF' },
+  rememberBoxChecked: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+  rememberTick: { color: '#FFFFFF', fontSize: 11, fontWeight: '800', lineHeight: 13 },
+  rememberLabel: { color: '#CBD5E1', fontSize: 12 },
+  rememberLabelLight: { color: '#334155' },
+  forgotPasswordText: { color: '#60A5FA', fontSize: 12, fontWeight: '600' },
+  forgotPasswordTextLight: { color: '#2563EB' },
+  darkLoginError: { color: '#FCA5A5', fontSize: 12, marginBottom: 12, backgroundColor: 'rgba(180, 35, 24, 0.25)', borderWidth: 1, borderColor: 'rgba(248, 113, 113, 0.35)', padding: 10, borderRadius: 8 },
+  lightLoginError: { color: '#B42318', backgroundColor: '#FEF3F2', borderColor: '#FECACA' },
+  loginButton: { height: 46, borderRadius: 10, backgroundColor: '#3B82F6', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative', shadowColor: '#4F46E5', shadowOpacity: 0.38, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
+  loginButtonGradientWeb: { backgroundImage: 'linear-gradient(90deg, #3B82F6 0%, #6366F1 55%, #7C3AED 100%)' },
+  loginButtonHover: { transform: [{ translateY: -2 }], shadowOpacity: 0.55, shadowRadius: 18 },
+  loginButtonShimmer: { position: 'absolute', top: -10, bottom: -10, left: 0, width: 64, backgroundColor: 'rgba(255, 255, 255, 0.22)' },
+  loginButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', letterSpacing: 0.2 },
+  cinematicBackdrop: { ...StyleSheet.absoluteFillObject, overflow: 'hidden' },
+  auroraOrbCyan: { position: 'absolute', width: 420, height: 420, borderRadius: 210, backgroundColor: 'rgba(56, 189, 248, 0.11)', top: '-10%', left: '18%' },
+  auroraOrbCyanLight: { backgroundColor: 'rgba(59, 130, 246, 0.08)' },
+  auroraOrbViolet: { position: 'absolute', width: 460, height: 460, borderRadius: 230, backgroundColor: 'rgba(124, 58, 237, 0.12)', bottom: '-12%', right: '14%' },
+  auroraOrbVioletLight: { backgroundColor: 'rgba(99, 102, 241, 0.07)' },
+  floatingParticle: { position: 'absolute', backgroundColor: '#67E8F9', shadowColor: '#38BDF8', shadowOpacity: 0.8, shadowRadius: 6 },
+  floatingParticleLight: { backgroundColor: '#4F46E5' },
+  miniPrinterWrap: { alignSelf: 'flex-start', marginLeft: 44, width: '78%', maxWidth: 320, marginVertical: 10 },
+  miniPrinterWrapLight: {},
+  miniPrinterSlot: { height: 14, borderRadius: 7, backgroundColor: '#0F1B35', borderWidth: 1, borderColor: 'rgba(103, 232, 249, 0.35)', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, overflow: 'hidden', position: 'relative' },
+  miniPrinterSlotLight: { backgroundColor: '#1E293B', borderColor: 'rgba(79, 70, 229, 0.35)' },
+  miniPrinterStatusDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#38BDF8', marginRight: 8 },
+  miniPrinterAperture: { flex: 1, height: 3, borderRadius: 2, backgroundColor: '#040914' },
+  miniPrinterCyanBeam: { position: 'absolute', left: 20, width: 34, height: 4, borderRadius: 2, backgroundColor: 'rgba(56, 189, 248, 0.75)' },
+  miniPrinterSheetMask: { overflow: 'hidden', paddingHorizontal: 14, paddingBottom: 4 },
+  miniPrinterSheet: { backgroundColor: 'rgba(248, 250, 252, 0.96)', borderBottomLeftRadius: 8, borderBottomRightRadius: 8, paddingVertical: 8, paddingHorizontal: 12, alignItems: 'center', shadowColor: '#38BDF8', shadowOpacity: 0.25, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
+  miniPrinterSheetLight: { backgroundColor: '#FFFFFF', borderWidth: 1, borderTopWidth: 0, borderColor: '#CBD5E1' },
+  miniSheetCmykRow: { flexDirection: 'row', gap: 5, marginBottom: 4 },
+  miniCmykDot: { width: 6, height: 6, borderRadius: 3 },
+  miniSheetBrand: { color: '#0F172A', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  miniSheetSub: { color: '#4F46E5', fontSize: 8, fontWeight: '700', letterSpacing: 0.9, marginTop: 1 },
+  animatedLoginCardShell: { width: '100%', position: 'relative' },
+  animatedLoginBorderGlow: { ...StyleSheet.absoluteFillObject, borderRadius: 21, borderWidth: 1.5, borderColor: 'rgba(56, 189, 248, 0.48)', shadowColor: '#38BDF8', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 0 } },
+  animatedLoginBorderGlowLight: { borderColor: 'rgba(79, 70, 229, 0.35)', shadowColor: '#6366F1', shadowOpacity: 0.18 },
+  loginInputFocusedDark: { borderColor: '#38BDF8', backgroundColor: 'rgba(20, 36, 70, 0.95)', transform: [{ translateY: -1 }], shadowColor: '#38BDF8', shadowOpacity: 0.28, shadowRadius: 10, shadowOffset: { width: 0, height: 0 } },
+  loginInputFocusedLight: { borderColor: '#3B82F6', backgroundColor: '#FFFFFF', transform: [{ translateY: -1 }], shadowColor: '#3B82F6', shadowOpacity: 0.18, shadowRadius: 10, shadowOffset: { width: 0, height: 2 } },
+  loginDivider: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20, marginBottom: 16 },
+  loginDividerLine: { flex: 1, height: 1, backgroundColor: 'rgba(148, 163, 184, 0.2)' },
+  loginDividerText: { color: '#94A3B8', fontSize: 11, fontWeight: '600' },
+  socialLoginRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 18, marginBottom: 18 },
+  socialLoginBtn: { width: 42, height: 38, borderRadius: 9, backgroundColor: 'rgba(255, 255, 255, 0.06)', borderWidth: 1, borderColor: 'rgba(148, 163, 184, 0.18)', alignItems: 'center', justifyContent: 'center' },
+  googleLoginMark: { color: '#EA4335', fontSize: 17, fontWeight: '800' },
+  msGrid: { width: 14, height: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
+  msTile: { width: 6, height: 6 },
+  appleLoginMark: { color: '#F8FAFC', fontSize: 18, lineHeight: 20 },
+  loginSupportText: { color: '#94A3B8', fontSize: 12, textAlign: 'center' },
+  loginSupportLink: { color: '#60A5FA', fontWeight: '700' },
+  loginFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12 },
+  loginFooterCompact: { flexDirection: 'column', gap: 6, paddingTop: 20 },
+  loginFooterText: { color: '#64748B', fontSize: 11, letterSpacing: 0.15 },
+  sidebar: { width: 248, backgroundColor: COLORS.navy, borderRightWidth: 1, borderRightColor: isDark ? '#1E3254' : '#1E293B', paddingHorizontal: 18, paddingTop: 25, paddingBottom: 18 },
+  dashboardBrandMark: { width: 30, height: 30, borderRadius: 8, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  dashboardBrandMarkText: { color: '#4F46E5', fontSize: 18, fontWeight: '800' },
+  dashboardBrandName: { color: '#F8FAFC', fontSize: 10, fontWeight: '800', letterSpacing: 0.45, flexShrink: 1 },
+  navLabel: { color: '#94A3B8', letterSpacing: 1.3, fontSize: 9, fontWeight: '800', marginTop: 42, marginBottom: 13, paddingLeft: 10 },
+  navItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 11, borderRadius: 9, marginBottom: 5, position: 'relative' },
+  navItemHover: { backgroundColor: 'rgba(255,255,255,0.09)', transform: [{ translateX: 3 }] },
+  navItemActive: { backgroundColor: '#4F46E5', ...(Platform.OS === 'web' ? { backgroundImage: 'linear-gradient(90deg, #3B82F6 0%, #6366F1 55%, #7C3AED 100%)' } : {}) },
+  navActiveIndicator: { width: 3, height: 0, borderRadius: 2, backgroundColor: '#38BDF8', marginRight: 0, opacity: 0 },
+  navActiveIndicatorOn: { height: 18, marginRight: 8, opacity: 1 },
+  navIcon: { fontSize: 15, width: 25, color: '#CBD5E1', fontWeight: '700' },
+  navIconActive: { color: '#FFFFFF' },
+  navText: { fontSize: 13, color: '#E2E8F0', fontWeight: '600' },
+  navTextActive: { color: '#FFFFFF', fontWeight: '700' },
+  sidebarFoot: { marginTop: 'auto', borderTopWidth: 1, borderTopColor: isDark ? '#1E3254' : '#1E293B', paddingTop: 17, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  signedAvatar: { width: 34, height: 34, borderRadius: 12, backgroundColor: isDark ? 'rgba(59, 130, 246, 0.22)' : '#EBF2FF', alignItems: 'center', justifyContent: 'center' },
+  signedAvatarText: { color: isDark ? '#60A5FA' : '#4F46E5', fontSize: 11, fontWeight: '800' },
   signedName: { color: COLORS.ink, fontSize: 11, fontWeight: '700' },
-  sidebarSignedName: { color: COLORS.white },
+  sidebarSignedName: { color: '#F8FAFC' },
   signedNameCompact: { fontSize: 10 },
   signedRole: { color: COLORS.muted, fontSize: 10, marginTop: 2 },
   topbarUserDetailsCompact: { maxWidth: 72 },
-  signOut: { color: COLORS.white, fontSize: 18, paddingHorizontal: 4 },
+  signOut: { color: '#E2E8F0', fontSize: 18, paddingHorizontal: 4 },
   main: { flex: 1, minWidth: 0 },
-  topbar: { height: 72, paddingHorizontal: 30, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', gap: 14, shadowColor: '#14233B', shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2, zIndex: 1 },
+  topbar: { height: 72, paddingHorizontal: 30, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', gap: 14, shadowColor: '#000', shadowOpacity: isDark ? 0.25 : 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2, zIndex: 1 },
   topbarCompact: { height: 62, paddingHorizontal: 12, gap: 7 },
   topbarDate: { fontSize: 11, color: COLORS.blue, fontWeight: '700', backgroundColor: COLORS.paleBlue, paddingVertical: 7, paddingHorizontal: 10, borderRadius: 7 },
   topbarCompactDate: { fontSize: 10 },
@@ -5530,40 +6540,42 @@ const styles = StyleSheet.create({
   logoutButtonCompact: { paddingVertical: 7, paddingHorizontal: 8 },
   logoutText: { fontSize: 11, color: COLORS.ink, fontWeight: '700' },
   mobileNav: { maxHeight: 50, backgroundColor: COLORS.white, borderBottomWidth: 1, borderColor: COLORS.line, flexGrow: 0 },
-  mobileNavItem: { paddingVertical: 15, paddingHorizontal: 16, borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  mobileNavItem: { paddingVertical: 15, paddingHorizontal: 16, position: 'relative' },
   mobileNavHover: { backgroundColor: COLORS.paleBlue, transform: [{ translateY: -1 }] },
-  mobileNavActive: { borderBottomColor: COLORS.yellow, backgroundColor: COLORS.paleYellow },
+  mobileNavActive: { backgroundColor: COLORS.paleYellow },
+  mobileNavIndicator: { position: 'absolute', left: 12, right: 12, bottom: 0, height: 3, borderRadius: 2, backgroundColor: COLORS.blue, opacity: 0, transform: [{ scaleX: 0.4 }] },
+  mobileNavIndicatorOn: { opacity: 1, transform: [{ scaleX: 1 }] },
   mobileNavText: { color: COLORS.muted, fontSize: 12, fontWeight: '600' },
   mobileNavTextActive: { color: COLORS.ink },
   contentScroll: { flex: 1 },
   content: { padding: 30, maxWidth: 1540, width: '100%', alignSelf: 'center' },
   contentCompact: { paddingHorizontal: 15, paddingVertical: 21 },
-  pageHeading: { backgroundColor: COLORS.blue, borderRadius: 12, padding: 20, marginBottom: 22, minHeight: 104, justifyContent: 'center', shadowColor: COLORS.blue, shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 3 },
-  pageKicker: { color: COLORS.yellow, fontWeight: '800', letterSpacing: 1.35, fontSize: 9, marginBottom: 8 },
-  pageTitle: { color: COLORS.white, fontWeight: '800', fontSize: 26, letterSpacing: -0.7 },
+  pageHeading: { backgroundColor: isDark ? '#0B1938' : '#4F46E5', ...(Platform.OS === 'web' ? { backgroundImage: isDark ? 'linear-gradient(110deg, #0B1938 0%, #1E295E 58%, #312E81 100%)' : 'linear-gradient(110deg, #2563EB 0%, #4F46E5 55%, #7C3AED 100%)' } : {}), borderWidth: isDark ? 1 : 0, borderColor: isDark ? '#1E3254' : 'transparent', borderRadius: 12, padding: 20, marginBottom: 22, minHeight: 104, justifyContent: 'center', shadowColor: '#4F46E5', shadowOpacity: isDark ? 0.25 : 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 3 },
+  pageKicker: { color: isDark ? '#38BDF8' : '#E0E7FF', fontWeight: '800', letterSpacing: 1.35, fontSize: 9, marginBottom: 8 },
+  pageTitle: { color: '#FFFFFF', fontWeight: '800', fontSize: 26, letterSpacing: -0.7 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 17, gap: 12 },
   sectionTitle: { color: COLORS.ink, fontSize: 17, fontWeight: '700' },
   sectionSubtitle: { color: COLORS.muted, fontSize: 12, marginTop: 5, lineHeight: 18 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 22 },
-  metric: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, padding: 18, flexGrow: 1, flexBasis: 170, minHeight: 126, shadowColor: '#172B4D', shadowOpacity: 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
-  metricHover: { transform: [{ translateY: -3 }], borderColor: '#D4EAF8', shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
-  metric_blue: { backgroundColor: COLORS.blue, borderColor: COLORS.blue },
-  metric_green: { backgroundColor: COLORS.paleGreen, borderColor: '#D8E9CC' },
-  metric_amber: { backgroundColor: COLORS.paleYellow, borderColor: COLORS.yellow },
+  metric: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, padding: 18, flexGrow: 1, flexBasis: 170, minHeight: 126, shadowColor: '#000', shadowOpacity: isDark ? 0.22 : 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+  metricHover: { transform: [{ translateY: -3 }], borderColor: isDark ? '#3B82F6' : '#A5B4FC', shadowOpacity: isDark ? 0.35 : 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
+  metric_blue: { backgroundColor: isDark ? '#0F2147' : '#4F46E5', borderColor: isDark ? '#2563EB' : '#4F46E5', ...(Platform.OS === 'web' ? { backgroundImage: isDark ? 'linear-gradient(135deg, #0F2147 0%, #1E2A5E 100%)' : 'linear-gradient(135deg, #3B82F6 0%, #6366F1 60%, #7C3AED 100%)' } : {}) },
+  metric_green: { backgroundColor: COLORS.paleGreen, borderColor: isDark ? 'rgba(16, 185, 129, 0.35)' : '#A7F3D0' },
+  metric_amber: { backgroundColor: COLORS.paleYellow, borderColor: isDark ? 'rgba(129, 140, 248, 0.38)' : '#C7D2FE' },
   metricMark: { width: 28, height: 4, borderRadius: 2, marginBottom: 13 },
-  mark_blue: { backgroundColor: COLORS.yellow },
+  mark_blue: { backgroundColor: '#38BDF8' },
   mark_green: { backgroundColor: COLORS.green },
   mark_amber: { backgroundColor: COLORS.blue },
   metricLabel: { color: COLORS.muted, fontSize: 9, letterSpacing: 0.75, fontWeight: '800' },
-  metricLabel_blue: { color: COLORS.white },
+  metricLabel_blue: { color: '#E0E7FF' },
   metricLabel_green: { color: COLORS.greenText },
   metricLabel_amber: { color: COLORS.blue },
   metricValue: { color: COLORS.ink, fontSize: 25, fontWeight: '800', marginTop: 7 },
-  metricValue_blue: { color: COLORS.white },
+  metricValue_blue: { color: '#FFFFFF' },
   metricValue_green: { color: COLORS.greenText },
   metricValue_amber: { color: COLORS.blue },
   metricDetail: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
-  metricDetail_blue: { color: COLORS.white },
+  metricDetail_blue: { color: '#CBD5E1' },
   metricDetail_green: { color: COLORS.greenText },
   metricDetail_amber: { color: COLORS.muted },
   dashboardColumns: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' },
@@ -5573,7 +6585,8 @@ const styles = StyleSheet.create({
   dataTable: { width: '100%' },
   tableHeader: { minHeight: 40, backgroundColor: COLORS.paleBlue, borderRadius: 8, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 11 },
   th: { flex: 1, color: COLORS.blue, fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
-  tableRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#EAF0F5', paddingHorizontal: 10, gap: 11 },
+  tableRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: COLORS.line, paddingHorizontal: 10, gap: 11 },
+  tableRowHover: { backgroundColor: isDark ? 'rgba(96, 165, 250, 0.08)' : 'rgba(79, 70, 229, 0.045)' },
   td: { flex: 1, color: COLORS.ink, fontSize: 11 },
   tdStrong: { flex: 1, color: COLORS.ink, fontSize: 11, fontWeight: '700' },
   tdSmall: { color: COLORS.muted, fontSize: 9, marginTop: 4 },
@@ -5589,7 +6602,7 @@ const styles = StyleSheet.create({
   badgeText_green: { color: COLORS.greenText },
   badgeText_amber: { color: COLORS.amber },
   badgeText_red: { color: COLORS.red },
-  notice: { backgroundColor: '#EAF4FB', borderLeftWidth: 3, borderLeftColor: COLORS.blue, borderRadius: 10, padding: 16, marginTop: 16 },
+  notice: { backgroundColor: COLORS.paleBlue, borderLeftWidth: 3, borderLeftColor: COLORS.blue, borderRadius: 10, padding: 16, marginTop: 16 },
   noticeTitle: { color: COLORS.blue, fontSize: 12, fontWeight: '800', marginBottom: 5 },
   noticeText: { color: COLORS.muted, fontSize: 11, lineHeight: 17 },
   adminGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
@@ -5623,16 +6636,48 @@ const styles = StyleSheet.create({
   selectOptionText: { flex: 1, color: COLORS.ink, fontSize: 13, lineHeight: 18 },
   selectOptionTextActive: { color: COLORS.ink, fontWeight: '700' },
   caption: { color: COLORS.muted, fontSize: 10, lineHeight: 16, marginTop: 13 },
-  empty: { padding: 26, alignItems: 'center' },
-  emptyText: { color: COLORS.muted, fontSize: 12 },
-  adminSalaryRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: '#EAF0F5', gap: 14 },
+  empty: { padding: 28, alignItems: 'center', gap: 10 },
+  emptyIconWrap: { width: 42, height: 42, borderRadius: 21, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center' },
+  emptyIcon: { color: COLORS.blue, fontSize: 18, fontWeight: '700' },
+  emptyText: { color: COLORS.muted, fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  progressWrap: { marginBottom: 14 },
+  progressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  progressLabel: { color: COLORS.muted, fontSize: 11, fontWeight: '700' },
+  progressPercent: { color: COLORS.ink, fontSize: 11, fontWeight: '800' },
+  progressTrack: { height: 7, borderRadius: 4, backgroundColor: isDark ? '#16284A' : '#E2E8F0', overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 4 },
+  progressFill_blue: { backgroundColor: COLORS.blue },
+  progressFill_green: { backgroundColor: COLORS.green },
+  progressFill_amber: { backgroundColor: COLORS.amber },
+  toastHost: { position: 'absolute', top: 18, right: 20, left: 20, zIndex: 200, alignItems: 'flex-end' },
+  toastCard: { width: '100%', maxWidth: 400, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: 12, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, shadowColor: '#000', shadowOpacity: isDark ? 0.4 : 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12 },
+  toastCard_success: { borderLeftWidth: 4, borderLeftColor: COLORS.green },
+  toastCard_warning: { borderLeftWidth: 4, borderLeftColor: COLORS.amber },
+  toastCard_error: { borderLeftWidth: 4, borderLeftColor: COLORS.red },
+  toastCard_information: { borderLeftWidth: 4, borderLeftColor: COLORS.blue },
+  toastBadge: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  toastBadge_success: { backgroundColor: COLORS.paleGreen },
+  toastBadge_warning: { backgroundColor: COLORS.paleAmber },
+  toastBadge_error: { backgroundColor: COLORS.paleRed },
+  toastBadge_information: { backgroundColor: COLORS.paleBlue },
+  toastBadgeText: { fontSize: 13, fontWeight: '800' },
+  toastBadgeText_success: { color: COLORS.greenText },
+  toastBadgeText_warning: { color: COLORS.amber },
+  toastBadgeText_error: { color: COLORS.red },
+  toastBadgeText_information: { color: COLORS.blue },
+  toastBody: { flex: 1 },
+  toastTitle: { color: COLORS.ink, fontSize: 12, fontWeight: '800' },
+  toastMessage: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  toastClose: { padding: 4 },
+  toastCloseText: { color: COLORS.muted, fontSize: 13, fontWeight: '700' },
+  adminSalaryRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: COLORS.line, gap: 14 },
   adminSalaryRowWrap: { flexWrap: 'wrap', paddingVertical: 8 },
   adminSalaryActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
   calculatedNet: { color: COLORS.blue, fontSize: 13, fontWeight: '800', marginVertical: 12, backgroundColor: COLORS.paleBlue, padding: 12, borderRadius: 9 },
   profileCard: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 14, alignItems: 'center', padding: 32, maxWidth: 520, shadowColor: '#14233B', shadowOpacity: 0.04, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 1 },
   profileName: { color: COLORS.ink, fontSize: 19, fontWeight: '800' },
   profileDetails: { borderTopWidth: 1, borderColor: COLORS.line, marginTop: 20, paddingTop: 15, width: '100%', gap: 6 },
-  auditLine: { flexDirection: 'row', gap: 12, paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: '#EAF0F5' },
+  auditLine: { flexDirection: 'row', gap: 12, paddingVertical: 15, borderBottomWidth: 1, borderBottomColor: COLORS.line },
   auditDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.blue, marginTop: 4 },
   auditMessage: { color: COLORS.ink, fontSize: 11, fontWeight: '600', lineHeight: 16 },
   auditMeta: { color: COLORS.muted, fontSize: 9, marginTop: 4 },
@@ -5649,7 +6694,7 @@ const styles = StyleSheet.create({
   feedbackIcon_warning: { backgroundColor: COLORS.paleAmber },
   feedbackIcon_error: { backgroundColor: COLORS.paleRed },
   feedbackIcon_information: { backgroundColor: COLORS.paleBlue },
-  feedbackIcon_confirmation: { backgroundColor: '#FFFDE5' },
+  feedbackIcon_confirmation: { backgroundColor: COLORS.paleYellow },
   feedbackIconText: { fontSize: 19, fontWeight: '800' },
   feedbackIconText_success: { color: COLORS.greenText },
   feedbackIconText_warning: { color: COLORS.amber },
@@ -5661,13 +6706,13 @@ const styles = StyleSheet.create({
   feedbackMessage: { color: COLORS.ink, fontSize: 13, lineHeight: 20 },
   feedbackActions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 21 },
   closeText: { color: COLORS.muted, fontSize: 18, paddingHorizontal: 5 },
-  checkRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderColor: '#F1F3F7' },
-  checkBox: { width: 17, height: 17, borderWidth: 1, borderColor: '#C7D0DE', borderRadius: 4, textAlign: 'center', color: COLORS.white, fontSize: 11, overflow: 'hidden' },
+  checkRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, borderBottomWidth: 1, borderColor: COLORS.line },
+  checkBox: { width: 17, height: 17, borderWidth: 1, borderColor: isDark ? '#475569' : '#C7D0DE', borderRadius: 4, textAlign: 'center', color: '#FFFFFF', fontSize: 11, overflow: 'hidden' },
   checkBoxOn: { backgroundColor: COLORS.blue, borderColor: COLORS.blue },
   checkLabel: { color: COLORS.ink, fontSize: 11 },
   disabledText: { color: COLORS.muted },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 11 },
-  choice: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: '#D7E0EC', backgroundColor: COLORS.white },
+  choice: { paddingVertical: 9, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white },
   choiceActive: { backgroundColor: COLORS.paleYellow, borderColor: COLORS.yellow },
   choiceText: { color: COLORS.muted, fontSize: 10, fontWeight: '600' },
   choiceTextActive: { color: COLORS.ink },
@@ -5676,7 +6721,7 @@ const styles = StyleSheet.create({
   calendarWeek: { flexDirection: 'row' },
   calendarWeekday: { flex: 1, textAlign: 'center', color: COLORS.muted, fontSize: 9, fontWeight: '700', paddingVertical: 6 },
   calendarDay: { flex: 1, minHeight: 76, borderWidth: 1, borderColor: COLORS.line, padding: 3, backgroundColor: COLORS.white },
-  calendarBlank: { backgroundColor: '#F8F9FC' },
+  calendarBlank: { backgroundColor: COLORS.surfaceAlt },
   calendarHoliday: { backgroundColor: COLORS.paleYellow },
   calendarPublicEvent: { backgroundColor: COLORS.paleBlue },
   calendarSelected: { backgroundColor: COLORS.paleYellow, borderColor: COLORS.yellow, borderWidth: 2 },
@@ -5690,7 +6735,7 @@ const styles = StyleSheet.create({
   calendarLegendText: { color: COLORS.muted, fontSize: 9 },
   holidayRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTopWidth: 1, borderColor: COLORS.line, paddingVertical: 6 },
   detailBlock: { borderBottomWidth: 1, borderColor: COLORS.line, paddingBottom: 13, marginBottom: 13 },
-  dobCalendarCard: { marginTop: -6, marginBottom: 14, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.line, backgroundColor: '#FAFBFD' },
+  dobCalendarCard: { marginTop: -6, marginBottom: 14, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.surfaceAlt },
   dobCalendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   dobYearToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 6, backgroundColor: COLORS.paleBlue },
   dobCalendarTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700' },
@@ -5700,36 +6745,36 @@ const styles = StyleSheet.create({
   dobYearCell: { width: '23%', paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.white, alignItems: 'center' },
   dobYearCellActive: { backgroundColor: COLORS.blue, borderColor: COLORS.blue },
   dobYearText: { color: COLORS.ink, fontSize: 12, fontWeight: '600' },
-  dobYearTextActive: { color: COLORS.white },
+  dobYearTextActive: { color: '#FFFFFF' },
   dobDayBlank: { flex: 1, height: 34 },
   dobDayCell: { flex: 1, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 6, margin: 1 },
   dobDaySelected: { backgroundColor: COLORS.blue },
   dobDayDisabled: { opacity: 0.35 },
   dobDayText: { color: COLORS.ink, fontSize: 12, fontWeight: '600' },
-  dobDayTextSelected: { color: COLORS.white, fontWeight: '700' },
+  dobDayTextSelected: { color: '#FFFFFF', fontWeight: '700' },
   dobDayTextDisabled: { color: COLORS.muted },
   paymentForm: { marginTop: 4 },
-  neftAutofillBox: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 14, marginTop: 4, marginBottom: 14 },
+  neftAutofillBox: { backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, padding: 14, marginTop: 4, marginBottom: 14 },
   neftCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderColor: COLORS.line },
   neftAutofillLabel: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
-  neftEditBtn: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 6, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: '#D4EAF8' },
+  neftEditBtn: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 6, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: isDark ? 'rgba(59, 130, 246, 0.35)' : '#C7D2FE' },
   neftEditBtnText: { color: COLORS.blue, fontSize: 11, fontWeight: '700' },
   neftDetailsList: { marginTop: 2 },
-  neftDetailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: '#EAF0F5' },
+  neftDetailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: COLORS.line },
   neftDetailRowLast: { borderBottomWidth: 0, paddingBottom: 2 },
   neftDetailLabel: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
   neftDetailValue: { color: COLORS.ink, fontSize: 12, fontWeight: '600' },
   neftEditFields: { marginTop: 8 },
   neftUtrWrap: { marginTop: 2 },
   selectedChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
-  selectedChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 16, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: '#D4EAF8' },
+  selectedChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 16, backgroundColor: COLORS.paleBlue, borderWidth: 1, borderColor: isDark ? 'rgba(59, 130, 246, 0.35)' : '#C7D2FE' },
   selectedChipText: { color: COLORS.blue, fontSize: 12, fontWeight: '700' },
   selectedChipRemove: { paddingHorizontal: 2 },
   selectedChipRemoveText: { color: COLORS.blue, fontSize: 12, fontWeight: '800' },
   inlineDropdownPanel: { marginTop: 6, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, backgroundColor: COLORS.white, shadowColor: '#172B4D', shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
-  inlineDropdownSearch: { height: 42, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: COLORS.line, color: COLORS.ink, fontSize: 13, backgroundColor: '#FAFBFD' },
+  inlineDropdownSearch: { height: 42, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: COLORS.line, color: COLORS.ink, fontSize: 13, backgroundColor: COLORS.surfaceAlt },
   inlineDropdownList: { maxHeight: 220 },
-  inlineDropdownOptionDisabled: { opacity: 0.55, backgroundColor: '#F8F9FC' },
+  inlineDropdownOptionDisabled: { opacity: 0.55, backgroundColor: COLORS.surfaceAlt },
   inlineDropdownCheck: { color: COLORS.muted, fontSize: 14, fontWeight: '800', width: 20, textAlign: 'center' },
   inlineDropdownCheckActive: { color: COLORS.blue },
 });
