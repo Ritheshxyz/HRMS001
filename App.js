@@ -2476,8 +2476,12 @@ function ShimmerLoginButton({ title, onPress, disabled = false }) {
 }
 
 function App() {
-  const { width } = useWindowDimensions();
-  const wide = width >= 900;
+  const { width, height } = useWindowDimensions();
+  const wide = width >= 1024;
+  const tablet = width >= 768 && width < 1024;
+  const mobile = width < 768;
+  const narrow = mobile;
+  const veryNarrow = width < 400;
   const [reduceMotion, setReduceMotion] = useState(false);
   const [savedWorkspace] = useState(loadWorkspaceData);
   const migratePayrollDefaults = savedWorkspace?.payrollDemoDefaultsVersion !== PAYROLL_DEMO_DEFAULTS_VERSION;
@@ -2531,7 +2535,7 @@ function App() {
   const [loginTheme, setLoginTheme] = useState(() => (Platform.OS === 'web' && typeof window !== 'undefined' ? window.localStorage.getItem('hrms-login-theme') || 'dark' : 'dark'));
   const isDark = loginTheme !== 'light';
   const COLORS = isDark ? DARK_COLORS : LIGHT_COLORS;
-  const styles = React.useMemo(() => createStyles(COLORS, isDark), [isDark]);
+  const styles = React.useMemo(() => createStyles(COLORS, isDark, narrow, tablet), [isDark, narrow, tablet]);
   const toggleLoginTheme = () => {
     const next = isDark ? 'light' : 'dark';
     setLoginTheme(next);
@@ -2540,6 +2544,7 @@ function App() {
     }
   };
   const [tab, setTab] = useState('Admins');
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [modal, setModal] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
@@ -2659,10 +2664,30 @@ function App() {
     'Holiday calendar',
   ];
   const tabs = isSuper ? superTabs : adminTabs;
+  const tabIcons = {
+    Dashboard: '◫',
+    Overview: '◫',
+    Admins: '♙',
+    'Admin payroll': '₹',
+    Employees: '♧',
+    'My team': '♧',
+    'Attendance Management': '♧',
+    'Team payroll': '₹',
+    'Payroll Management': '₹',
+    Payroll: '₹',
+    Loans: '↗',
+    'Loan Management': '↗',
+    'Holiday Management': '▦',
+    'Holiday calendar': '▦',
+  };
+  const tabIcon = (item) => tabIcons[item] || '•';
   useEffect(() => {
     if (!user) return;
     if (!tabs.includes(tab)) setTab(tabs[0]);
   }, [user, tab, tabs.join('|')]);
+  useEffect(() => {
+    if (!mobile) setMobileDrawerOpen(false);
+  }, [mobile]);
   const canManageEmployee = (employeeId) => {
     const employee = employees.find((item) => item.id === employeeId);
     if (!employee) return false;
@@ -4661,7 +4686,7 @@ function App() {
           <ImageBackground
             source={isDark ? require('./assets/login-bg.jpg') : require('./assets/login-bg-light.jpg')}
             resizeMode="cover"
-            style={[styles.animatedLoginPage, !isDark && styles.animatedLoginPageLight]}
+            style={[styles.animatedLoginPage, { minHeight: height }, !isDark && styles.animatedLoginPageLight]}
             imageStyle={[styles.animatedLoginBgImage, !isDark && styles.animatedLoginBgImageLight]}
           >
             <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
@@ -5203,6 +5228,71 @@ function App() {
     </>;
   };
 
+  const renderMobileEmployeeCards = () => (
+    <View style={styles.mobileEmployeeList}>
+      {filteredEmployees.map((employee) => {
+        const assignedAdminNames = activeAdmins
+          .filter((admin) => admin.employeeIds.includes(employee.id))
+          .map((admin) => admin.name)
+          .join(', ');
+        const status = accountStatus(employee);
+        return <View key={employee.id} style={styles.mobileEmployeeCard}>
+          <View style={styles.mobileEmployeeCardHeader}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.mobileEmployeeName}>{employee.name}</Text>
+              <Text style={styles.mobileEmployeeIdentity}>{displayEmployeeId(employee)} · {employee.title || 'Employee'}</Text>
+              <Text style={styles.mobileEmployeeIdentity}>{employee.department || 'Unassigned department'}</Text>
+            </View>
+            {isSuper && <Badge tone={status === 'active' ? 'green' : status === 'inactive' ? 'amber' : 'red'}>{accountStatusLabel(status)}</Badge>}
+          </View>
+          <View style={styles.mobileEmployeeDetailRow}>
+            <View style={styles.mobileEmployeeDetail}>
+              <Text style={styles.mobileEmployeeLabel}>ATTENDANCE</Text>
+              <Badge tone={attendanceTone(employee.attendance)}>{employee.attendance}</Badge>
+            </View>
+            <View style={styles.mobileEmployeeDetail}>
+              <Text style={styles.mobileEmployeeLabel}>SHIFT</Text>
+              <Text style={styles.mobileEmployeeValue}>{employee.shift || '—'}</Text>
+            </View>
+            <View style={styles.mobileEmployeeDetail}>
+              <Text style={styles.mobileEmployeeLabel}>PUNCHES</Text>
+              <Text style={styles.mobileEmployeeValue}>{employee.punchIn || '—'} – {employee.punchOut || '—'}</Text>
+            </View>
+            <View style={styles.mobileEmployeeDetail}>
+              <Text style={styles.mobileEmployeeLabel}>BREAK / LUNCH</Text>
+              <Text style={styles.mobileEmployeeValue}>Break {employee.breakIn || '—'}–{employee.breakOut || '—'} · Lunch {employee.lunchOut || '—'}–{employee.lunchIn || '—'}</Text>
+            </View>
+            <View style={styles.mobileEmployeeDetail}>
+              <Text style={styles.mobileEmployeeLabel}>DURATION / OVERTIME</Text>
+              <Text style={styles.mobileEmployeeValue}>{formatDuration(lunchBreakMinutes(employee))} · {overTiming(employee) || '—'}</Text>
+            </View>
+          </View>
+          <Text style={styles.mobileEmployeeFooter}>Leaves: {countedLeaveDays(employee.leaves)} · Admin: {assignedAdminNames || 'Unassigned'}</Text>
+          <View style={styles.rowActions}>
+            <Button title="Details" variant="soft" small onPress={() => openEmployee(employee)} />
+            {isSuper && <>
+              {status !== 'archived' && <>
+                <Button title="Edit" variant="outline" small onPress={() => showModal('editEmployee', { ...employee })} />
+                {status === 'active'
+                  ? <Button title="Deactivate" variant="outline" small onPress={() => deactivateEmployeeRecord(employee)} />
+                  : <Button title="Reactivate" variant="soft" small onPress={() => reactivateEmployeeRecord(employee)} />}
+              </>}
+              <Button title="Delete" variant="danger" small onPress={() => deleteEmployeeRecord(employee)} />
+            </>}
+            {!isSuper && <>
+              <Button title="Edit daily record" variant="outline" small onPress={() => showModal('attendance', { ...employee, leaveType: 'None', leaveDays: '0', extraLeaves: String(employeeExtraLeaveDays(employee)) })} />
+              {['Present', 'Late'].includes(employee.attendance) && (!employee.lunchOut || employee.lunchOut === '—')
+                ? <Button title="Lunch out" variant="outline" small onPress={() => recordLunchPunch(employee.id, 'out')} />
+                : ['Present', 'Late'].includes(employee.attendance) && (!employee.lunchIn || employee.lunchIn === '—')
+                  ? <Button title="Lunch in" variant="outline" small onPress={() => recordLunchPunch(employee.id, 'in')} />
+                  : null}
+            </>}
+          </View>
+        </View>;
+      })}
+    </View>
+  );
+
   const renderEmployees = () => {
     if (!isSuper && !hasAttendanceAccess) return null;
     return <>
@@ -5267,7 +5357,7 @@ function App() {
             tone="green"
           />
         )}
-        <ScrollView horizontal showsHorizontalScrollIndicator>
+        {mobile ? renderMobileEmployeeCards() : <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={{ minWidth: 1780 }}>
             <View style={styles.dataTable}>
               <View style={styles.tableHeader}>
@@ -5330,7 +5420,7 @@ function App() {
               })}
             </View>
           </View>
-        </ScrollView>
+        </ScrollView>}
         {!filteredEmployees.length && <Empty text="No matching employees." />}
       </View>
     </>;
@@ -5694,7 +5784,7 @@ function App() {
           const isPastHoliday = holiday.date < liveDate;
           return <View key={holiday.id} style={styles.holidayRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.detailValue}>{holiday.date} · {holiday.name}</Text>
+              <Text style={[styles.detailValue, isDark && styles.holidayTextDark]}>{holiday.date} · {holiday.name}</Text>
               <Text style={styles.bodyText}>{holiday.category}{holiday.description ? ` · ${holiday.description}` : ''}</Text>
             </View>
             {isSuper && (isPastHoliday ? (
@@ -5883,35 +5973,163 @@ function App() {
             </Pressable>)}
             <View style={styles.sidebarFoot}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={{ flex: 1 }}><Text style={[styles.signedName, styles.sidebarSignedName]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View><Pressable onPress={() => setUser(null)}><Text style={styles.signOut}>↗</Text></Pressable></View>
           </View>}
-          <View style={styles.main}>
-            <View style={[styles.topbar, !wide && styles.topbarCompact]}>
-              {!wide && <View style={styles.brandRow}><View style={styles.dashboardBrandMark}><Text style={styles.dashboardBrandMarkText}>G</Text></View><Text style={[styles.dashboardBrandName, { color: COLORS.ink }]}>GUPTHA OFFSET PRINTERS</Text></View>}
-              <View style={{ flex: 1 }} />
-              <Text style={[styles.topbarDate, !wide && styles.topbarCompactDate]}>{liveDateLabel}</Text>
-              <Pressable
-                onPress={toggleLoginTheme}
-                style={({ pressed }) => [
-                  styles.loginNavMoonWrap,
-                  !isDark && styles.loginNavMoonWrapLight,
-                  pressed && styles.buttonPressed,
+          {tablet && <View style={[styles.sidebar, styles.tabletSidebar]}>
+            <View style={styles.dashboardBrandMark}><Text style={styles.dashboardBrandMarkText}>G</Text></View>
+            <View style={styles.tabletNavList}>
+              {tabs.map((item) => <Pressable
+                key={item}
+                onPress={() => { setTab(item); setFilter(''); }}
+                onHoverIn={() => setHoveredTab(item)}
+                onHoverOut={() => setHoveredTab(null)}
+                style={[
+                  styles.navItem,
+                  styles.tabletNavItem,
+                  Platform.OS === 'web' && !reduceMotion && styles.motionTransition,
+                  hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.navItemHover,
+                  tab === item && styles.navItemActive,
                 ]}
                 accessibilityRole="button"
-                accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                accessibilityLabel={item}
+                accessibilityState={{ selected: tab === item }}
               >
-                <Text style={[styles.loginNavMoon, !isDark && styles.loginNavMoonLight]}>{isDark ? '☾' : '☀'}</Text>
-              </Pressable>
-              <View style={styles.topbarDivider} />
-              <View style={[styles.userChip, !wide && styles.userChipCompact]}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={!wide && styles.topbarUserDetailsCompact}><Text numberOfLines={1} style={[styles.signedName, !wide && styles.signedNameCompact]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View></View>
-              <Pressable style={[styles.logoutButton, !wide && styles.logoutButtonCompact]} onPress={() => setUser(null)}><Text style={styles.logoutText}>Sign out</Text></Pressable>
+                <View style={[styles.navActiveIndicator, styles.tabletNavIndicator, tab === item && styles.navActiveIndicatorOn]} />
+                <Text style={[styles.navIcon, styles.tabletNavIcon, tab === item && styles.navIconActive]}>{tabIcon(item)}</Text>
+              </Pressable>)}
             </View>
-            {!wide && <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mobileNav}>{tabs.map((item) => <Pressable key={item} onPress={() => setTab(item)} onHoverIn={() => setHoveredTab(item)} onHoverOut={() => setHoveredTab(null)} style={[styles.mobileNavItem, Platform.OS === 'web' && !reduceMotion && styles.motionTransition, hoveredTab === item && Platform.OS === 'web' && !reduceMotion && styles.mobileNavHover, tab === item && styles.mobileNavActive]}><Text style={[styles.mobileNavText, tab === item && styles.mobileNavTextActive]}>{item}</Text><View style={[styles.mobileNavIndicator, tab === item && styles.mobileNavIndicatorOn, Platform.OS === 'web' && !reduceMotion && styles.motionTransition]} /></Pressable>)}</ScrollView>}
+            <View style={[styles.sidebarFoot, styles.tabletSidebarFoot]}>
+              <View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View>
+              <Pressable onPress={() => setUser(null)} accessibilityRole="button" accessibilityLabel="Sign out"><Text style={styles.signOut}>↗</Text></Pressable>
+            </View>
+          </View>}
+          <View style={styles.main}>
+            <View style={[styles.topbar, !wide && styles.topbarCompact, mobile && styles.mobileHeader]}>
+              {mobile ? <>
+                <Pressable onPress={() => setMobileDrawerOpen(true)} style={styles.mobileMenuButton} accessibilityRole="button" accessibilityLabel="Open navigation menu">
+                  <Text style={styles.mobileMenuIcon}>☰</Text>
+                </Pressable>
+                <View style={styles.brandRow}>
+                  <View style={styles.dashboardBrandMark}><Text style={styles.dashboardBrandMarkText}>G</Text></View>
+                  <Text style={styles.mobileBrandName}>{veryNarrow ? 'HRMS' : 'GUPTHA HRMS'}</Text>
+                </View>
+                <View style={{ flex: 1 }} />
+                {!veryNarrow && <Text style={[styles.topbarDate, styles.topbarDateNarrow]}>{liveDateLabel}</Text>}
+                <Pressable
+                  onPress={toggleLoginTheme}
+                  style={({ pressed }) => [
+                    styles.loginNavMoonWrap,
+                    !isDark && styles.loginNavMoonWrapLight,
+                    pressed && styles.buttonPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                >
+                  <Text style={[styles.loginNavMoon, !isDark && styles.loginNavMoonLight]}>{isDark ? '☾' : '☀'}</Text>
+                </Pressable>
+              </> : <>
+                <View style={{ flex: 1 }} />
+                <Text style={[styles.topbarDate, !wide && styles.topbarCompactDate]}>{liveDateLabel}</Text>
+                <Pressable
+                  onPress={toggleLoginTheme}
+                  style={({ pressed }) => [
+                    styles.loginNavMoonWrap,
+                    !isDark && styles.loginNavMoonWrapLight,
+                    pressed && styles.buttonPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                >
+                  <Text style={[styles.loginNavMoon, !isDark && styles.loginNavMoonLight]}>{isDark ? '☾' : '☀'}</Text>
+                </Pressable>
+                <View style={styles.topbarDivider} />
+                <View style={[styles.userChip, !wide && styles.userChipCompact]}><View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View><View style={!wide && styles.topbarUserDetailsCompact}><Text numberOfLines={1} style={[styles.signedName, !wide && styles.signedNameCompact]}>{user.name}</Text><Text style={styles.signedRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text></View></View>
+                <Pressable style={[styles.logoutButton, !wide && styles.logoutButtonCompact]} onPress={() => setUser(null)}><Text style={styles.logoutText}>Sign out</Text></Pressable>
+              </>}
+            </View>
             <ScrollView ref={contentScrollRef} style={styles.contentScroll} contentContainerStyle={[styles.content, !wide && styles.contentCompact]}>
               <View style={styles.pageHeading}><Text style={styles.pageKicker}>{isSuper ? 'SUPER ADMIN CONSOLE' : 'ADMIN WORKSPACE'}</Text><Text style={styles.pageTitle}>{tab}</Text></View>
               <AnimatedSection transitionKey={tab}>
                 {content}
               </AnimatedSection>
             </ScrollView>
+            {mobile && <View style={styles.bottomNav}>
+              {tabs.slice(0, 3).map((item) => <Pressable
+                key={item}
+                onPress={() => { setTab(item); setFilter(''); }}
+                style={[styles.bottomNavItem, tab === item && styles.bottomNavItemActive]}
+                accessibilityRole="button"
+                accessibilityLabel={item}
+                accessibilityState={{ selected: tab === item }}
+              >
+                <Text style={[styles.bottomNavIcon, tab === item && styles.bottomNavTextActive]}>{tabIcon(item)}</Text>
+                <Text numberOfLines={1} style={[styles.bottomNavText, tab === item && styles.bottomNavTextActive]}>{item}</Text>
+              </Pressable>)}
+              <Pressable
+                onPress={() => setMobileDrawerOpen(true)}
+                style={[styles.bottomNavItem, !tabs.slice(0, 3).includes(tab) && styles.bottomNavItemActive]}
+                accessibilityRole="button"
+                accessibilityLabel="More navigation options"
+                accessibilityState={{ selected: !tabs.slice(0, 3).includes(tab) }}
+              >
+                <Text style={[styles.bottomNavIcon, !tabs.slice(0, 3).includes(tab) && styles.bottomNavTextActive]}>☰</Text>
+                <Text style={[styles.bottomNavText, !tabs.slice(0, 3).includes(tab) && styles.bottomNavTextActive]}>More</Text>
+              </Pressable>
+            </View>}
           </View>
+          {mobile && <Modal
+            visible={mobileDrawerOpen}
+            transparent
+            animationType={reduceMotion ? 'none' : 'slide'}
+            onRequestClose={() => setMobileDrawerOpen(false)}
+          >
+            <View style={styles.drawerBackdrop}>
+              <Pressable
+                style={StyleSheet.absoluteFillObject}
+                onPress={() => setMobileDrawerOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close navigation menu"
+              />
+              <View style={styles.mobileDrawer}>
+                <View style={styles.drawerHeader}>
+                  <View style={styles.brandRow}>
+                    <View style={styles.dashboardBrandMark}><Text style={styles.dashboardBrandMarkText}>G</Text></View>
+                    <View><Text style={styles.drawerBrandName}>GUPTHA OFFSET PRINTERS</Text><Text style={styles.drawerBrandSubtitle}>HRMS WORKSPACE</Text></View>
+                  </View>
+                  <Pressable onPress={() => setMobileDrawerOpen(false)} style={styles.drawerCloseButton} accessibilityRole="button" accessibilityLabel="Close navigation menu">
+                    <Text style={styles.closeText}>✕</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.drawerUser}>
+                  <View style={styles.signedAvatar}><Text style={styles.signedAvatarText}>{user.name.split(' ').map((part) => part[0]).join('')}</Text></View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={styles.drawerUserName}>{user.name}</Text>
+                    <Text style={styles.drawerUserRole}>{isSuper ? 'Super Admin' : 'Admin'}</Text>
+                  </View>
+                </View>
+                <Text style={styles.drawerSectionLabel}>WORKSPACE</Text>
+                <ScrollView style={styles.drawerNavList} showsVerticalScrollIndicator={false}>
+                  {tabs.map((item) => <Pressable
+                    key={item}
+                    onPress={() => {
+                      setTab(item);
+                      setFilter('');
+                      setMobileDrawerOpen(false);
+                    }}
+                    style={[styles.drawerNavItem, tab === item && styles.drawerNavItemActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel={item}
+                    accessibilityState={{ selected: tab === item }}
+                  >
+                    <Text style={[styles.drawerNavIcon, tab === item && styles.drawerNavTextActive]}>{tabIcon(item)}</Text>
+                    <Text style={[styles.drawerNavText, tab === item && styles.drawerNavTextActive]}>{item}</Text>
+                    {tab === item && <View style={styles.drawerActiveIndicator} />}
+                  </Pressable>)}
+                </ScrollView>
+                <Pressable onPress={() => setUser(null)} style={styles.drawerSignOut} accessibilityRole="button">
+                  <Text style={styles.drawerSignOutText}>↗  Sign out</Text>
+                </Pressable>
+              </View>
+            </View>
+          </Modal>}
           <ToastBanner toast={toast} onDismiss={dismissToast} />
           <Modal visible={!!modal || !!feedback} transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={() => {
             if (feedback) {
@@ -6302,7 +6520,7 @@ function App() {
   );
 }
 
-const createStyles = (COLORS, isDark) => StyleSheet.create({
+const createStyles = (COLORS, isDark, narrow, tablet) => StyleSheet.create({
   app: { flex: 1, flexDirection: 'row', backgroundColor: COLORS.canvas },
   welcomePage: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: '#030610' },
   welcomeVideo: { width: '100%', height: '100%', display: 'block', objectFit: 'contain', backgroundColor: '#030610' },
@@ -6506,6 +6724,12 @@ const createStyles = (COLORS, isDark) => StyleSheet.create({
   loginFooterCompact: { flexDirection: 'column', gap: 6, paddingTop: 20 },
   loginFooterText: { color: '#64748B', fontSize: 11, letterSpacing: 0.15 },
   sidebar: { width: 248, backgroundColor: COLORS.navy, borderRightWidth: 1, borderRightColor: isDark ? '#1E3254' : '#1E293B', paddingHorizontal: 18, paddingTop: 25, paddingBottom: 18 },
+  tabletSidebar: { width: 72, paddingHorizontal: 10, paddingTop: 18, alignItems: 'center' },
+  tabletNavList: { flex: 1, width: '100%', alignItems: 'center', marginTop: 28 },
+  tabletNavItem: { width: 48, height: 48, paddingVertical: 0, paddingHorizontal: 0, justifyContent: 'center', marginBottom: 8 },
+  tabletNavIndicator: { position: 'absolute', left: 0, top: 15, marginRight: 0 },
+  tabletNavIcon: { textAlign: 'center' },
+  tabletSidebarFoot: { flexDirection: 'column', alignItems: 'center', paddingTop: 12, gap: 10 },
   dashboardBrandMark: { width: 30, height: 30, borderRadius: 8, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   dashboardBrandMarkText: { color: '#4F46E5', fontSize: 18, fontWeight: '800' },
   dashboardBrandName: { color: '#F8FAFC', fontSize: 10, fontWeight: '800', letterSpacing: 0.45, flexShrink: 1 },
@@ -6531,33 +6755,55 @@ const createStyles = (COLORS, isDark) => StyleSheet.create({
   main: { flex: 1, minWidth: 0 },
   topbar: { height: 72, paddingHorizontal: 30, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', gap: 14, shadowColor: '#000', shadowOpacity: isDark ? 0.25 : 0.04, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2, zIndex: 1 },
   topbarCompact: { height: 62, paddingHorizontal: 12, gap: 7 },
+  mobileHeader: { height: 62, paddingHorizontal: 12, gap: 8 },
+  mobileMenuButton: { width: 36, height: 36, borderRadius: 9, backgroundColor: COLORS.paleBlue, alignItems: 'center', justifyContent: 'center' },
+  mobileMenuIcon: { color: COLORS.blue, fontSize: 18, fontWeight: '700' },
+  mobileBrandName: { color: COLORS.ink, fontSize: 10, fontWeight: '800', letterSpacing: 0.35 },
   topbarDate: { fontSize: 11, color: COLORS.blue, fontWeight: '700', backgroundColor: COLORS.paleBlue, paddingVertical: 7, paddingHorizontal: 10, borderRadius: 7 },
   topbarCompactDate: { fontSize: 10 },
+  topbarDateNarrow: { fontSize: 9, paddingVertical: 6, paddingHorizontal: 6 },
   topbarDivider: { height: 25, width: 1, backgroundColor: COLORS.line },
   userChip: { flexDirection: 'row', gap: 8, alignItems: 'center', minWidth: 0 },
   userChipCompact: { gap: 5 },
   logoutButton: { paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, backgroundColor: COLORS.white },
   logoutButtonCompact: { paddingVertical: 7, paddingHorizontal: 8 },
   logoutText: { fontSize: 11, color: COLORS.ink, fontWeight: '700' },
-  mobileNav: { maxHeight: 50, backgroundColor: COLORS.white, borderBottomWidth: 1, borderColor: COLORS.line, flexGrow: 0 },
-  mobileNavItem: { paddingVertical: 15, paddingHorizontal: 16, position: 'relative' },
-  mobileNavHover: { backgroundColor: COLORS.paleBlue, transform: [{ translateY: -1 }] },
-  mobileNavActive: { backgroundColor: COLORS.paleYellow },
-  mobileNavIndicator: { position: 'absolute', left: 12, right: 12, bottom: 0, height: 3, borderRadius: 2, backgroundColor: COLORS.blue, opacity: 0, transform: [{ scaleX: 0.4 }] },
-  mobileNavIndicatorOn: { opacity: 1, transform: [{ scaleX: 1 }] },
-  mobileNavText: { color: COLORS.muted, fontSize: 12, fontWeight: '600' },
-  mobileNavTextActive: { color: COLORS.ink },
+  bottomNav: { minHeight: 64, flexDirection: 'row', alignItems: 'stretch', backgroundColor: COLORS.white, borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 4, paddingTop: 6, paddingBottom: Platform.OS === 'web' ? 6 : 12, elevation: 8, zIndex: 5 },
+  bottomNavItem: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 3, borderRadius: 9 },
+  bottomNavItemActive: { backgroundColor: COLORS.paleBlue },
+  bottomNavIcon: { color: COLORS.muted, fontSize: 16, lineHeight: 20, fontWeight: '700' },
+  bottomNavText: { color: COLORS.muted, fontSize: 9, lineHeight: 12, fontWeight: '600', maxWidth: '100%' },
+  bottomNavTextActive: { color: COLORS.blue },
+  drawerBackdrop: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(3, 10, 24, 0.62)' },
+  mobileDrawer: { width: '86%', maxWidth: 360, height: '100%', paddingHorizontal: 18, paddingTop: Platform.OS === 'web' ? 18 : 32, paddingBottom: 16, backgroundColor: COLORS.white, borderRightWidth: 1, borderRightColor: COLORS.line, shadowColor: '#000', shadowOpacity: 0.24, shadowRadius: 22, shadowOffset: { width: 6, height: 0 }, elevation: 18 },
+  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 18 },
+  drawerBrandName: { color: COLORS.ink, fontSize: 10, fontWeight: '800', letterSpacing: 0.35 },
+  drawerBrandSubtitle: { color: COLORS.muted, fontSize: 8, fontWeight: '700', letterSpacing: 1.1, marginTop: 3 },
+  drawerCloseButton: { width: 34, height: 34, borderRadius: 9, backgroundColor: COLORS.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  drawerUser: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: 20, borderRadius: 11, backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.line },
+  drawerUserName: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  drawerUserRole: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
+  drawerSectionLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 1.2, marginBottom: 8, paddingHorizontal: 4 },
+  drawerNavList: { flex: 1 },
+  drawerNavItem: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, borderRadius: 9, marginBottom: 5, position: 'relative' },
+  drawerNavItemActive: { backgroundColor: COLORS.paleBlue },
+  drawerNavIcon: { width: 22, color: COLORS.muted, fontSize: 16, textAlign: 'center', fontWeight: '700' },
+  drawerNavText: { flex: 1, color: COLORS.ink, fontSize: 13, fontWeight: '600' },
+  drawerNavTextActive: { color: COLORS.blue, fontWeight: '700' },
+  drawerActiveIndicator: { position: 'absolute', top: 10, bottom: 10, left: 0, width: 3, borderRadius: 2, backgroundColor: COLORS.blue },
+  drawerSignOut: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 10 },
+  drawerSignOutText: { color: COLORS.red, fontSize: 12, fontWeight: '700' },
   contentScroll: { flex: 1 },
   content: { padding: 30, maxWidth: 1540, width: '100%', alignSelf: 'center' },
-  contentCompact: { paddingHorizontal: 15, paddingVertical: 21 },
+  contentCompact: { paddingHorizontal: tablet ? 20 : 15, paddingVertical: tablet ? 26 : 21 },
   pageHeading: { backgroundColor: isDark ? '#0B1938' : '#4F46E5', ...(Platform.OS === 'web' ? { backgroundImage: isDark ? 'linear-gradient(110deg, #0B1938 0%, #1E295E 58%, #312E81 100%)' : 'linear-gradient(110deg, #2563EB 0%, #4F46E5 55%, #7C3AED 100%)' } : {}), borderWidth: isDark ? 1 : 0, borderColor: isDark ? '#1E3254' : 'transparent', borderRadius: 12, padding: 20, marginBottom: 22, minHeight: 104, justifyContent: 'center', shadowColor: '#4F46E5', shadowOpacity: isDark ? 0.25 : 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 5 }, elevation: 3 },
   pageKicker: { color: isDark ? '#38BDF8' : '#E0E7FF', fontWeight: '800', letterSpacing: 1.35, fontSize: 9, marginBottom: 8 },
   pageTitle: { color: '#FFFFFF', fontWeight: '800', fontSize: 26, letterSpacing: -0.7 },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 17, gap: 12 },
+  sectionHeading: { flexDirection: narrow ? 'column' : 'row', alignItems: narrow ? 'stretch' : 'center', justifyContent: 'space-between', marginBottom: 17, gap: 12 },
   sectionTitle: { color: COLORS.ink, fontSize: 17, fontWeight: '700' },
   sectionSubtitle: { color: COLORS.muted, fontSize: 12, marginTop: 5, lineHeight: 18 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 22 },
-  metric: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, padding: 18, flexGrow: 1, flexBasis: 170, minHeight: 126, shadowColor: '#000', shadowOpacity: isDark ? 0.22 : 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+  metric: { backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, padding: 18, flexGrow: 1, flexBasis: tablet ? 280 : 170, minHeight: 126, shadowColor: '#000', shadowOpacity: isDark ? 0.22 : 0.06, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
   metricHover: { transform: [{ translateY: -3 }], borderColor: isDark ? '#3B82F6' : '#A5B4FC', shadowOpacity: isDark ? 0.35 : 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
   metric_blue: { backgroundColor: isDark ? '#0F2147' : '#4F46E5', borderColor: isDark ? '#2563EB' : '#4F46E5', ...(Platform.OS === 'web' ? { backgroundImage: isDark ? 'linear-gradient(135deg, #0F2147 0%, #1E2A5E 100%)' : 'linear-gradient(135deg, #3B82F6 0%, #6366F1 60%, #7C3AED 100%)' } : {}) },
   metric_green: { backgroundColor: COLORS.paleGreen, borderColor: isDark ? 'rgba(16, 185, 129, 0.35)' : '#A7F3D0' },
@@ -6592,6 +6838,16 @@ const createStyles = (COLORS, isDark) => StyleSheet.create({
   tdSmall: { color: COLORS.muted, fontSize: 9, marginTop: 4 },
   tableCell: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   employeeActionsCell: { flex: 4.5, flexDirection: 'row', alignItems: 'center', flexWrap: 'nowrap', gap: 6 },
+  mobileEmployeeList: { gap: 12 },
+  mobileEmployeeCard: { padding: narrow ? 12 : 15, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.surfaceAlt },
+  mobileEmployeeCardHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, paddingBottom: 11, borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  mobileEmployeeName: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
+  mobileEmployeeIdentity: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 3 },
+  mobileEmployeeDetailRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingTop: 11 },
+  mobileEmployeeDetail: { flexGrow: 1, flexBasis: '45%', minWidth: 112 },
+  mobileEmployeeLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '800', letterSpacing: 0.6, marginBottom: 4 },
+  mobileEmployeeValue: { color: COLORS.ink, fontSize: 10, lineHeight: 15 },
+  mobileEmployeeFooter: { color: COLORS.muted, fontSize: 10, lineHeight: 15, borderTopWidth: 1, borderTopColor: COLORS.line, paddingTop: 9, marginTop: 10 },
   badge: { alignSelf: 'flex-start', borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 },
   badge_blue: { backgroundColor: COLORS.paleBlue },
   badge_green: { backgroundColor: COLORS.paleGreen },
@@ -6606,7 +6862,7 @@ const createStyles = (COLORS, isDark) => StyleSheet.create({
   noticeTitle: { color: COLORS.blue, fontSize: 12, fontWeight: '800', marginBottom: 5 },
   noticeText: { color: COLORS.muted, fontSize: 11, lineHeight: 17 },
   adminGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
-  adminCard: { flexGrow: 1, flexShrink: 1, flexBasis: 340, maxWidth: 520 },
+  adminCard: { flexGrow: 1, flexShrink: 1, flexBasis: tablet ? 280 : 340, maxWidth: 520 },
   adminCardHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
   avatar: { width: 42, height: 42, borderRadius: 13, backgroundColor: COLORS.paleBlue, alignItems: 'center', justifyContent: 'center' },
   avatarLarge: { width: 68, height: 68, borderRadius: 21, backgroundColor: COLORS.paleBlue, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
@@ -6682,11 +6938,11 @@ const createStyles = (COLORS, isDark) => StyleSheet.create({
   auditMessage: { color: COLORS.ink, fontSize: 11, fontWeight: '600', lineHeight: 16 },
   auditMeta: { color: COLORS.muted, fontSize: 9, marginTop: 4 },
   footerText: { color: COLORS.muted, fontSize: 8, letterSpacing: 1, marginTop: 24, marginBottom: 8 },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(17,29,49,0.54)', justifyContent: 'center', alignItems: 'center', padding: 16 },
-  modalCard: { width: '100%', maxWidth: 540, maxHeight: '91%', backgroundColor: COLORS.white, borderRadius: 16, padding: 24, shadowColor: '#14233B', shadowOpacity: 0.18, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
-  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, paddingBottom: 13, borderBottomWidth: 1, borderColor: COLORS.line },
-  modalTitle: { color: COLORS.ink, fontSize: 18, fontWeight: '800' },
-  feedbackCard: { width: '100%', maxWidth: 460, backgroundColor: COLORS.white, borderRadius: 16, padding: 24, shadowColor: '#14233B', shadowOpacity: 0.2, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 9 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(17,29,49,0.54)', justifyContent: 'center', alignItems: 'center', padding: narrow ? 8 : 16 },
+  modalCard: { width: '100%', maxWidth: 540, maxHeight: narrow ? '95%' : '91%', backgroundColor: COLORS.white, borderRadius: 16, padding: narrow ? 16 : 24, shadowColor: '#14233B', shadowOpacity: 0.18, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
+  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: narrow ? 14 : 20, paddingBottom: 13, borderBottomWidth: 1, borderColor: COLORS.line },
+  modalTitle: { flex: 1, color: COLORS.ink, fontSize: narrow ? 16 : 18, fontWeight: '800' },
+  feedbackCard: { width: '100%', maxWidth: 460, backgroundColor: COLORS.white, borderRadius: 16, padding: narrow ? 16 : 24, shadowColor: '#14233B', shadowOpacity: 0.2, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 9 },
   feedbackHead: { flexDirection: 'row', alignItems: 'center', gap: 13, marginBottom: 15 },
   feedbackHeading: { flex: 1 },
   feedbackIcon: { width: 40, height: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
@@ -6734,6 +6990,7 @@ const createStyles = (COLORS, isDark) => StyleSheet.create({
   calendarLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 9 },
   calendarLegendText: { color: COLORS.muted, fontSize: 9 },
   holidayRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTopWidth: 1, borderColor: COLORS.line, paddingVertical: 6 },
+  holidayTextDark: { color: COLORS.ink },
   detailBlock: { borderBottomWidth: 1, borderColor: COLORS.line, paddingBottom: 13, marginBottom: 13 },
   dobCalendarCard: { marginTop: -6, marginBottom: 14, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.surfaceAlt },
   dobCalendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },

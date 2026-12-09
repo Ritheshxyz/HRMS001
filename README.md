@@ -11,6 +11,10 @@ npm run web
 
 Use the Expo CLI to run `npm start` for native devices.
 
+## Responsive layout
+
+The interface adapts to viewport width: mobile (<768px) uses a navigation drawer, bottom navigation, and employee cards; tablets (768–1023px) use a compact icon sidebar; desktops (1024px and up) retain the full sidebar. Wide report and payroll tables remain horizontally scrollable where their columns need to stay visible.
+
 ## Demo sign-in
 
 - Super Admin: `rahul@gmail.com` / `rahul123!`
